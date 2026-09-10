@@ -3,8 +3,7 @@
 #
 # Usage:
 #   scripts/deploy.sh <host> [<host> ...]          # deploy to given nodes
-#   scripts/deploy.sh 192.0.2.11                # deploy to 89
-#   scripts/deploy.sh 192.0.2.11 192.0.2.10  # deploy to both
+#   scripts/deploy.sh 192.0.2.10                # deploy to 92 (production)
 #
 # Prerequisites:
 #   - SSH key auth set up (ssh-copy-id operator@<host>) — no password prompts.
