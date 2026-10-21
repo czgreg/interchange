@@ -8,10 +8,13 @@ import (
 )
 
 func buildProxyEntry(alive bool, probeURL string, delays []int) map[string]interface{} {
+	// One entry per 30s health-check tick, like a node probed by us-pool
+	// alone. Entries sharing a timestamp would collapse into one round.
+	base := time.Date(2026, 6, 5, 0, 0, 0, 0, time.UTC)
 	history := make([]interface{}, len(delays))
 	for i, d := range delays {
 		history[i] = map[string]interface{}{
-			"time":  "2026-06-05T00:00:00Z",
+			"time":  base.Add(time.Duration(i) * 30 * time.Second).Format(time.RFC3339Nano),
 			"delay": float64(d),
 		}
 	}
@@ -296,5 +299,98 @@ func TestPercentile(t *testing.T) {
 	}
 	if p100 := percentile(vals, 100); p100 != 500 {
 		t.Errorf("p100 = %d, want 500", p100)
+	}
+}
+
+// burstEntry builds one raw mihomo history entry at base+offset.
+func burstEntry(base time.Time, offset time.Duration, delay int) map[string]interface{} {
+	return map[string]interface{}{
+		"time":  base.Add(offset).Format(time.RFC3339Nano),
+		"delay": float64(delay),
+	}
+}
+
+// TestScoreNode_BurstTimeoutDoesNotEvict reproduces the 92 flap: a node in
+// many groups is probed many times per tick, so the shared 10-entry history
+// holds one or two bursts, and a timeout — finishing ~5s after the successes —
+// is always the newest entry. Read per entry, the last 5 were all failures and
+// the incumbent was disqualified. Read per round, the node answered in both.
+func TestScoreNode_BurstTimeoutDoesNotEvict(t *testing.T) {
+	t.Parallel()
+	s := newTestScorer(defaultCfg())
+	base := time.Date(2026, 10, 19, 11, 29, 20, 0, time.UTC)
+	var hist []interface{}
+	// Tick 1: 5 successes.
+	for i := 0; i < 5; i++ {
+		hist = append(hist, burstEntry(base, time.Duration(200+i*10)*time.Millisecond, 200+i))
+	}
+	// Tick 2 (30s later): 1 success, then 5 timeouts completing at +5s.
+	hist = append(hist, burstEntry(base, 30*time.Second+200*time.Millisecond, 205))
+	for i := 0; i < 5; i++ {
+		hist = append(hist, burstEntry(base, 35*time.Second+time.Duration(i)*time.Millisecond, 0))
+	}
+	hist = hist[len(hist)-10:] // mihomo keeps 10
+	pData := map[string]interface{}{
+		"alive": false, // last-write-wins: the timeout wrote last
+		"extra": map[string]interface{}{
+			"http://test": map[string]interface{}{"history": hist},
+		},
+	}
+	h := s.scoreNode("Hutao/BGP_C", pData, 0)
+	if !h.Qualified {
+		t.Fatalf("burst with a success in every round must stay qualified, reason=%q", h.Reason)
+	}
+	if h.ProbeCount != 2 {
+		t.Errorf("probe_count = %d, want 2 rounds", h.ProbeCount)
+	}
+	if h.FailRate != 0 {
+		t.Errorf("fail_rate = %v, want 0 (no round without a success)", h.FailRate)
+	}
+}
+
+// A node that fails every probe of every round is still disqualified.
+func TestScoreNode_BurstAllFailStillDisqualified(t *testing.T) {
+	t.Parallel()
+	s := newTestScorer(defaultCfg())
+	base := time.Date(2026, 10, 19, 11, 0, 0, 0, time.UTC)
+	var hist []interface{}
+	for tick := 0; tick < 3; tick++ {
+		for i := 0; i < 3; i++ {
+			hist = append(hist, burstEntry(base, time.Duration(tick)*30*time.Second+5*time.Second, 0))
+		}
+	}
+	pData := map[string]interface{}{
+		"alive": false,
+		"extra": map[string]interface{}{"http://test": map[string]interface{}{"history": hist}},
+	}
+	h := s.scoreNode("dead/US", pData, 0)
+	if h.Qualified {
+		t.Fatal("all-fail rounds must disqualify")
+	}
+	if h.ProbeCount != 3 || h.FailRate != 1 {
+		t.Errorf("probe_count=%d fail_rate=%v, want 3 and 1", h.ProbeCount, h.FailRate)
+	}
+}
+
+func TestCollapseProbeRounds(t *testing.T) {
+	t.Parallel()
+	base := time.Date(2026, 10, 19, 0, 0, 0, 0, time.UTC)
+	at := func(sec float64, d int) historyEntry {
+		return historyEntry{at: base.Add(time.Duration(sec * float64(time.Second))), delay: d}
+	}
+	got := collapseProbeRounds([]historyEntry{
+		at(0, 300), at(0.1, 100), at(0.2, 200), at(5, 0), // round 1: median of successes
+		at(30, 0), at(35, 0), // round 2: all failed
+		at(60, 150),              // round 3
+		{delay: 120}, {delay: 0}, // no timestamps: one round each
+	})
+	want := []int{200, 0, 150, 120, 0}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got %v, want %v", got, want)
+		}
 	}
 }

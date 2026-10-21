@@ -136,6 +136,7 @@ post Plan-A 语义注意：
 - `qualified` 与 `in_pool` 解耦了。`qualified` 是节点的"诊断口径"（基于探针窗口判断该节点活/通），`in_pool` 是 us-pool 的实际成员资格。**us-pool = 全部候选节点（只要 NodePattern 匹配），永远不剔除**；mihomo 的 LoadBalance + 30s 健康检查在 per-flow 层自动跳过死节点。所以 `in_pool=true qualified=false` 是正常状态（节点暂时探针失败但留在 pool 里）。
 - `thresholds` 块（`MaxRTTP50Ms / MaxRTTP95Ms / MaxJitterMs / MaxFailRate`）**仅为观察用**，不再 gate us-pool。要看一个节点的真实 RTT/抖动表现就读这些字段；要看是否被 mihomo 路由就读 `in_pool`。
 - 命名池（如 openai-pool）成员资格仍然由探针 gating，但用 K=3 滑动窗口 + 多数规则：节点要 ≥ 2/3 探针通过才进，要 ≥ 2/3 探针失败才掉出。单次 CF 噪声不再翻转命名池。
+- `probe_count` / `fail_rate` / RTT 按**探测轮次**统计，不按原始条目。mihomo 对每个 (节点, URL) 只存一份 10 条的历史，所有探测这个 URL 的组共用。一个节点同时在很多组里时，同一时刻会写进多条记录。scorer 把 10 秒内完成的记录算作一轮：这一轮只要有一次成功就算成功，延迟取这一轮成功记录的中位数。所以 `probe_count` 可能小于 10。
 
 ```json
 {

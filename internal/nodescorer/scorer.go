@@ -42,8 +42,8 @@ type NodeHealth struct {
 	RTTP50Ms   int     `json:"rtt_p50_ms"`
 	RTTP95Ms   int     `json:"rtt_p95_ms"`
 	JitterMs   int     `json:"jitter_ms"`   // p95 - p50
-	FailRate   float64 `json:"fail_rate"`   // fraction of probes with delay=0
-	ProbeCount int     `json:"probe_count"` // history entries available
+	FailRate   float64 `json:"fail_rate"`   // fraction of probe rounds with no success
+	ProbeCount int     `json:"probe_count"` // probe rounds in history (see collapseProbeRounds)
 
 	// Passive throughput from /connections (bytes/sec, 0 when no active traffic).
 	ThroughputBps float64 `json:"throughput_bps"`
@@ -1730,7 +1730,7 @@ func (s *Scorer) scoreNode(tag string, pData map[string]interface{}, throughputB
 	}
 	h.FailRate = float64(failed) / float64(len(history))
 	if len(delays) > 0 {
-		h.LastRTTMs = history[0] // most recent
+		h.LastRTTMs = history[len(history)-1] // most recent (mihomo appends)
 		sortInts(delays)
 		h.RTTP50Ms = percentile(delays, 50)
 		h.RTTP95Ms = percentile(delays, 95)
@@ -1825,15 +1825,77 @@ func (s *Scorer) extractHistory(pData map[string]interface{}) []int {
 		return nil
 	}
 	rawHist, _ := urlData["history"].([]interface{})
-	out := make([]int, 0, len(rawHist))
+	entries := make([]historyEntry, 0, len(rawHist))
 	for _, entry := range rawHist {
 		m, _ := entry.(map[string]interface{})
 		if m == nil {
 			continue
 		}
 		d, _ := m["delay"].(float64)
-		out = append(out, int(d))
+		e := historyEntry{delay: int(d)}
+		if ts, _ := m["time"].(string); ts != "" {
+			e.at, _ = time.Parse(time.RFC3339Nano, ts)
+		}
+		entries = append(entries, e)
 	}
+	return collapseProbeRounds(entries)
+}
+
+type historyEntry struct {
+	at    time.Time // completion time; zero when mihomo sent none / unparseable
+	delay int       // 0 = failed
+}
+
+// probeRoundWindow bounds one probe round: entries completing within this
+// long of the round's first entry belong to it. It must exceed mihomo's probe
+// timeout (5s default — a timeout completes last) and stay under the
+// health-check interval (30s), so separate ticks are never merged.
+const probeRoundWindow = 10 * time.Second
+
+// collapseProbeRounds turns mihomo's raw per-(proxy, URL) history into one
+// value per probe ROUND, oldest first: the median successful delay, or 0 when
+// every probe in the round failed.
+//
+// Why: the history is shared by every group probing that URL, and a node in
+// many groups gets probed many times per tick. The raw tail then holds one
+// moment, not ~5 minutes, and because a timeout completes ~5s after the
+// successes it is always the NEWEST entry of its burst. A single timeout in a
+// burst of 80 used to fill "the last 5 entries" with failures and evict the
+// node (measured on 92, 2026-10-10/19: pool swaps every round). Collapsing
+// makes each moment count once, and a round in which the node answered at
+// all counts as alive.
+//
+// Entries without a timestamp are kept as rounds of their own, which is the
+// old per-entry behaviour.
+func collapseProbeRounds(entries []historyEntry) []int {
+	out := make([]int, 0, len(entries))
+	var start time.Time
+	var oks []int
+	inRound := false
+	flush := func() {
+		if !inRound {
+			return
+		}
+		if len(oks) == 0 {
+			out = append(out, 0)
+		} else {
+			sortInts(oks)
+			out = append(out, oks[len(oks)/2])
+		}
+		oks = nil
+		inRound = false
+	}
+	for _, e := range entries {
+		if !inRound || e.at.IsZero() || start.IsZero() || e.at.Sub(start) > probeRoundWindow {
+			flush()
+			start = e.at
+			inRound = true
+		}
+		if e.delay > 0 {
+			oks = append(oks, e.delay)
+		}
+	}
+	flush()
 	return out
 }
 
