@@ -852,3 +852,65 @@ func TestRenderer_PerTerminalNamedPoolUnified(t *testing.T) {
 		t.Error("geosite-github should route through the unified perterm sub-rule")
 	}
 }
+
+// TestRenderer_SecondaryGroupsProbeSlowly pins the probe-interval split:
+// us-pool carries the fast liveness signal at url_test's interval, every other
+// URL-testing group (named pools, fb-<ip>) probes at secondaryProbeIntervalSec.
+// They share us-pool's per-(proxy, URL) alive bit, so their own 30s probes
+// only multiplied traffic and shrank the shared history the scorer reads.
+func TestRenderer_SecondaryGroupsProbeSlowly(t *testing.T) {
+	r := newTestRenderer(t)
+	r.cfg.URLTest.NodePattern = ""
+	r.cfg.URLTest.HealthCheckInterval = 30 * time.Second
+	r.cfg.Route.Mode = "whitelist"
+	r.cfg.Route.Whitelist = config.WhitelistConfig{Geosites: config.StringList{"geosite-openai"}}
+	r = r.WithPools([]config.PoolConfig{{
+		Name:            "openai-pool",
+		RequiresPassing: []string{"openai-api"},
+		RuleSets:        []string{"geosite-openai"},
+	}}).WithLoadBalance(true)
+	r.node.ClientSubnet = "10.8.13.0/29"
+
+	body, err := r.Write(sampleOutbounds())
+	if err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	var doc map[string]any
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		t.Fatalf("invalid yaml: %v", err)
+	}
+	groups, _ := doc["proxy-groups"].([]any)
+	var sawPool, sawNamed, fb int
+	for _, g := range groups {
+		m, _ := g.(map[string]any)
+		name, _ := m["name"].(string)
+		switch {
+		case name == "us-pool":
+			sawPool++
+			if m["interval"] != 30 {
+				t.Errorf("us-pool interval = %v, want 30", m["interval"])
+			}
+		case name == "openai-pool":
+			sawNamed++
+			if m["interval"] != secondaryProbeIntervalSec {
+				t.Errorf("openai-pool interval = %v, want %d", m["interval"], secondaryProbeIntervalSec)
+			}
+		case strings.HasPrefix(name, perTerminalGroupPrefix):
+			fb++
+			if m["interval"] != secondaryProbeIntervalSec {
+				t.Errorf("%s interval = %v, want %d", name, m["interval"], secondaryProbeIntervalSec)
+			}
+			if m["url"] == nil {
+				t.Errorf("%s has no url: must share us-pool's probe URL to share its alive bit", name)
+			}
+		}
+	}
+	if sawPool != 1 || sawNamed != 1 || fb == 0 {
+		t.Fatalf("groups seen: us-pool=%d openai-pool=%d fb=%d", sawPool, sawNamed, fb)
+	}
+
+	// A url_test interval above the floor is kept, never shortened.
+	if got := secondaryProbeInterval(600); got != 600 {
+		t.Errorf("secondaryProbeInterval(600) = %d, want 600", got)
+	}
+}

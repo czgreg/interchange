@@ -151,7 +151,7 @@ func (r *Renderer) buildProxyGroups(outbounds []subscribe.Outbound) []map[string
 			"strategy": "consistent-hashing",
 			"proxies":  members,
 			"url":      probeURL,
-			"interval": intervalSec,
+			"interval": secondaryProbeInterval(intervalSec),
 			"lazy":     false,
 		})
 	}
@@ -209,6 +209,35 @@ func (r *Renderer) buildProxyGroups(outbounds []subscribe.Outbound) []map[string
 		groups = append(groups, fbGroups...)
 	}
 	return groups
+}
+
+// secondaryProbeIntervalSec is the health-check interval floor for every
+// group that is NOT us-pool: the named pools and the fb-<ip> fallbacks.
+//
+// Their own probes are redundant. mihomo keeps ONE alive bit and ONE
+// 10-entry history per (proxy, URL), shared by every group probing that URL,
+// and every member of these groups is also a us-pool member, which already
+// probes it every intervalSec. So these groups react to a dead node at
+// us-pool speed whatever their own interval is.
+//
+// What their probes DID do, at 30s, is harm (measured on 92, 2026-10-10):
+//   - a node in ~80 groups was probed ~80x per tick, so its shared history
+//     covered ~30s instead of ~5min. That is the window the scorer's liveness
+//     rule reads.
+//   - a timeout finishes last in the burst, and the alive bit is
+//     last-write-wins. One timeout among k probes marked the node dead.
+//   - about 90k redundant probes a day, roughly 21 GB/month of airport quota
+//     before rate multipliers.
+//
+// 300s rather than "off": mihomo maps interval 0 on a fallback group to 300
+// anyway. The per-reload immediate check is not affected by this value.
+const secondaryProbeIntervalSec = 300
+
+func secondaryProbeInterval(primarySec int) int {
+	if primarySec > secondaryProbeIntervalSec {
+		return primarySec
+	}
+	return secondaryProbeIntervalSec
 }
 
 // buildListeners emits the `listeners:` array. Currently just the leap-probe

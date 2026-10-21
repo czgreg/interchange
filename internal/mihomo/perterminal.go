@@ -99,10 +99,11 @@ func (r *Renderer) perTerminalSlices(outbounds []subscribe.Outbound) []string {
 // (HRW top-2) drawn from the routing-member pool. Returns nil when the
 // pool is empty or the subnet can't be enumerated.
 //
-// The probe URL + interval mirror url_test config so all groups share
-// the same liveness signal. lazy=true means the group only probes when
-// it has active flows — keeps probe traffic proportional to actual
-// terminal activity rather than the static subnet size.
+// The probe URL mirrors url_test config, so all groups share one liveness
+// signal: mihomo keys alive/history by (proxy, URL), and us-pool's 30s
+// probes keep it fresh. The interval is therefore the long
+// secondaryProbeInterval, not url_test's (see groups.go for the cost of the
+// old 30s). lazy=true means the group only probes when it has active flows.
 func (r *Renderer) perTerminalFallbackGroups(outbounds []subscribe.Outbound, probeURL string, intervalSec int) []map[string]any {
 	members := r.perTerminalMembers(outbounds)
 	if len(members) < perTerminalFallbackDepth {
@@ -124,7 +125,7 @@ func (r *Renderer) perTerminalFallbackGroups(outbounds []subscribe.Outbound, pro
 			"type":     "fallback",
 			"proxies":  ranked,
 			"url":      probeURL,
-			"interval": intervalSec,
+			"interval": secondaryProbeInterval(intervalSec),
 			"lazy":     true,
 		})
 	}
