@@ -11,17 +11,20 @@ import {
   InputNumber,
   Message,
   Modal,
+  Progress,
   Select,
   Space,
   Table,
   Tag,
+  Tooltip,
 } from '@arco-design/web-react';
 import { IconDelete, IconEdit, IconPlus, IconSync } from '@arco-design/web-react/icon';
 import * as api from '../api';
 import { ApiError } from '../api';
 import type { Snapshot } from '../snapshot';
 import type { Subscription } from '../types';
-import { ago, fmtSeconds, fmtTime } from '../format';
+import { ago, fmtBytes, fmtDate, fmtSeconds, fmtTime, usageView } from '../format';
+import type { Level } from '../format';
 
 // Common values from docs/api.md "user_agent 常用值".
 const UA_OPTIONS = ['mihomo/1.18.4', 'clash.meta', 'ClashforWindows/0.20.39', 'sing-box/1.10.7', 'clash-verge/1.7.7'];
@@ -104,6 +107,8 @@ export default function Subscriptions({ snap, reload }: { snap: Snapshot; reload
 
       {snap.subs.err && <Alert type="error" className="mb" title="读取订阅失败" content={snap.subs.err} />}
 
+      <RenewalAlert subs={subs} />
+
       <Card
         bordered={false}
         className="mb"
@@ -124,13 +129,14 @@ export default function Subscriptions({ snap, reload }: { snap: Snapshot; reload
           data={subs}
           pagination={false}
           border={{ wrapper: false, cell: false }}
-          scroll={{ x: 1000 }}
+          scroll={{ x: 1540 }}
           noDataElement={<Empty description="还没有订阅。点「新增订阅」添加一个。" />}
           columns={[
             { title: '名称', dataIndex: 'name', width: 140, render: (v: string) => <b>{v}</b> },
             {
               title: 'URL（token 已脱敏）',
               dataIndex: 'url',
+              width: 300,
               render: (v: string) => <span className="mono dim url-cell">{v}</span>,
             },
             { title: '格式', dataIndex: 'format', width: 90, render: (v: string) => <Tag size="small">{v || 'auto'}</Tag> },
@@ -146,6 +152,16 @@ export default function Subscriptions({ snap, reload }: { snap: Snapshot; reload
               width: 90,
               align: 'right',
               render: (v: number) => <span className={'num ' + (!v ? 'v-bad' : '')}>{v ?? 0}</span>,
+            },
+            {
+              title: '流量',
+              width: 210,
+              render: (_, s: Subscription) => <QuotaCell s={s} />,
+            },
+            {
+              title: '到期',
+              width: 130,
+              render: (_, s: Subscription) => <ExpireCell s={s} />,
             },
             {
               title: '启用',
@@ -190,6 +206,120 @@ export default function Subscriptions({ snap, reload }: { snap: Snapshot; reload
         reload={reload}
       />
     </div>
+  );
+}
+
+const levelClass = (l: Level) => (l === 'bad' ? 'v-bad' : l === 'warn' ? 'v-warn' : '');
+
+const NO_USAGE_TIP = '服务商没有返回 subscription-userinfo 响应头，只能去服务商后台查看。';
+
+// The report is kept across failed fetches; say so when it is older than the
+// last refresh, since a quota-exhausted provider often starts answering 403.
+function StaleNote({ s }: { s: Subscription }) {
+  const u = s.usage;
+  if (!u || !s.last_refresh) return null;
+  if (new Date(s.last_refresh).getTime() - new Date(u.fetched_at).getTime() < 60_000) return null;
+  return (
+    <div className="dim usage-sub" title={fmtTime(u.fetched_at)}>
+      数据来自 {ago(u.fetched_at) || fmtTime(u.fetched_at)}（之后拉取失败）
+    </div>
+  );
+}
+
+function QuotaCell({ s }: { s: Subscription }) {
+  if (!s.usage) {
+    return (
+      <Tooltip content={NO_USAGE_TIP}>
+        <span className="dim">未提供</span>
+      </Tooltip>
+    );
+  }
+  const v = usageView(s.usage);
+  if (v.total <= 0) {
+    return (
+      <div>
+        <span className="num">已用 {fmtBytes(v.used)}</span>
+        <div className="dim usage-sub">服务商未报总量</div>
+        <StaleNote s={s} />
+      </div>
+    );
+  }
+  return (
+    <div>
+      <Progress
+        size="small"
+        showText={false}
+        percent={Math.min(100, v.pctUsed)}
+        status={v.quotaLevel === 'bad' ? 'error' : v.quotaLevel === 'warn' ? 'warning' : 'normal'}
+      />
+      <div className="num usage-sub">
+        {fmtBytes(v.used)} / {fmtBytes(v.total)}
+      </div>
+      <div className={'num usage-sub ' + levelClass(v.quotaLevel)}>
+        {v.remaining >= 0 ? `剩余 ${fmtBytes(v.remaining)}` : `已超出 ${fmtBytes(-v.remaining)}`}
+      </div>
+      <StaleNote s={s} />
+    </div>
+  );
+}
+
+function ExpireCell({ s }: { s: Subscription }) {
+  if (!s.usage) {
+    return (
+      <Tooltip content={NO_USAGE_TIP}>
+        <span className="dim">未提供</span>
+      </Tooltip>
+    );
+  }
+  const v = usageView(s.usage);
+  if (v.daysLeft == null) return <span className="dim">未报到期</span>;
+  return (
+    <div title={fmtTime(s.usage.expire)}>
+      <span className="num">{fmtDate(s.usage.expire)}</span>
+      <div className={'usage-sub ' + levelClass(v.expireLevel)}>
+        {v.daysLeft < 0 ? `已过期 ${-v.daysLeft} 天` : `剩 ${v.daysLeft} 天`}
+      </div>
+    </div>
+  );
+}
+
+// One line per subscription that needs a renewal or top-up, so the operator
+// does not have to scan the table.
+function RenewalAlert({ subs }: { subs: Subscription[] }) {
+  const items: { name: string; level: Level; text: string }[] = [];
+  for (const s of subs) {
+    if (!s.usage || !s.enabled) continue;
+    const v = usageView(s.usage);
+    const parts: string[] = [];
+    if (v.quotaLevel !== 'ok') {
+      parts.push(
+        v.remaining >= 0
+          ? `流量剩余 ${fmtBytes(v.remaining)}（已用 ${v.pctUsed.toFixed(0)}%）`
+          : `流量已用完，超出 ${fmtBytes(-v.remaining)}`,
+      );
+    }
+    if (v.expireLevel !== 'ok' && v.daysLeft != null) {
+      parts.push(v.daysLeft < 0 ? `已于 ${fmtDate(s.usage.expire)} 到期` : `${fmtDate(s.usage.expire)} 到期（剩 ${v.daysLeft} 天）`);
+    }
+    if (parts.length) items.push({ name: s.name, level: v.level, text: parts.join('；') });
+  }
+  if (!items.length) return null;
+  const bad = items.some((i) => i.level === 'bad');
+  return (
+    <Alert
+      type={bad ? 'error' : 'warning'}
+      className="mb"
+      title={bad ? '有订阅需要立即续费或充值' : '有订阅即将需要续费或充值'}
+      content={
+        <div>
+          {items.map((i) => (
+            <div key={i.name}>
+              <b>{i.name}</b>：<span className={levelClass(i.level)}>{i.text}</span>
+            </div>
+          ))}
+        </div>
+      }
+    />
   );
 }
 

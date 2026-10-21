@@ -19,8 +19,10 @@ type HTTPError struct {
 	URL    string
 }
 
+// Error prints the URL redacted: subscription URLs carry their token, and
+// this string reaches the journal and the subscription_unhealthy event.
 func (e *HTTPError) Error() string {
-	return fmt.Sprintf("http %d from %s", e.Status, e.URL)
+	return fmt.Sprintf("http %d from %s", e.Status, leaphttp.RedactURL(e.URL))
 }
 
 // AsHTTPError unwraps err to *HTTPError if present, returning nil otherwise.
@@ -77,15 +79,23 @@ func (f *fetcher) Get(ctx context.Context, url string) ([]byte, error) {
 // GetWithUA fetches url using the override UA if non-empty, else the
 // fetcher's default. Used by Manager.Refresh to support per-subscription
 // User-Agent (some airports gate content by UA in incompatible ways).
+func (f *fetcher) GetWithUA(ctx context.Context, target, ua string) ([]byte, error) {
+	body, _, err := f.Fetch(ctx, target, ua)
+	return body, err
+}
+
+// Fetch is GetWithUA plus the provider's subscription-userinfo report (nil
+// when the response carried none).
 //
 // Proxy/direct fallback is handled transparently inside the leaphttp
 // client; this method only converts non-200 responses to *HTTPError so
 // callers can distinguish "upstream said no" from "transport failure"
-// for retry decisions (see parser.go's 5xx-retry).
-func (f *fetcher) GetWithUA(ctx context.Context, target, ua string) ([]byte, error) {
+// for retry decisions (see parser.go's 5xx-retry). Transport errors come
+// back with the URL redacted — net/http quotes the full URL, token included.
+func (f *fetcher) Fetch(ctx context.Context, target, ua string) ([]byte, *Usage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, leaphttp.RedactErr(err, target)
 	}
 	if ua == "" {
 		ua = f.userAgent
@@ -93,11 +103,15 @@ func (f *fetcher) GetWithUA(ctx context.Context, target, ua string) ([]byte, err
 	req.Header.Set("User-Agent", ua)
 	resp, err := f.httpc.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, leaphttp.RedactErr(err, target)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, &HTTPError{Status: resp.StatusCode, URL: target}
+		return nil, nil, &HTTPError{Status: resp.StatusCode, URL: target}
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 16<<20))
+	if err != nil {
+		return nil, nil, leaphttp.RedactErr(err, target)
+	}
+	return body, parseUserinfo(resp.Header.Get("Subscription-Userinfo"), time.Now()), nil
 }

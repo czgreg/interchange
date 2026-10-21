@@ -27,6 +27,11 @@ type Manager struct {
 	lastResults   []SubscriptionResult
 	lastRefreshed time.Time
 	lastHealth    []SubscriptionHealth
+	// usage is the latest subscription-userinfo report per subscription
+	// name. Unlike lastResults it is NOT replaced wholesale each round: a
+	// failed fetch keeps the previous report, which is exactly when the
+	// operator needs it (a quota-exhausted provider often answers 403).
+	usage map[string]Usage
 
 	// onUADiscovered is called (synchronously, off the refresh goroutine)
 	// when Refresh's auto-fallback discovered a per-subscription UA that
@@ -90,6 +95,19 @@ type SubscriptionHealth struct {
 	Err string
 }
 
+// Usage returns the latest provider-reported plan state per subscription
+// name. A subscription whose provider never sent subscription-userinfo is
+// absent.
+func (m *Manager) Usage() map[string]Usage {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make(map[string]Usage, len(m.usage))
+	for k, v := range m.usage {
+		out[k] = v
+	}
+	return out
+}
+
 // LastHealth returns the per-subscription outcome of the most recent Refresh.
 // Empty before the first Refresh completes.
 func (m *Manager) LastHealth() []SubscriptionHealth {
@@ -122,7 +140,7 @@ func (m *Manager) Refresh(ctx context.Context) ([]SubscriptionResult, error) {
 		if !e.Enabled {
 			continue
 		}
-		body, fetchErr := m.fetcher.GetWithUA(ctx, e.URL, e.UserAgent)
+		body, usage, fetchErr := m.fetcher.Fetch(ctx, e.URL, e.UserAgent)
 		var parsed SubscriptionResult
 		var parseErr error
 		if fetchErr == nil {
@@ -145,7 +163,10 @@ func (m *Manager) Refresh(ctx context.Context) ([]SubscriptionResult, error) {
 			}
 			altUA := alternateUA(usedUA)
 			if altUA != "" && altUA != usedUA {
-				body2, err2 := m.fetcher.GetWithUA(ctx, e.URL, altUA)
+				body2, usage2, err2 := m.fetcher.Fetch(ctx, e.URL, altUA)
+				if usage2 != nil {
+					usage = usage2
+				}
 				if err2 == nil {
 					if r2, perr := ParseBytes(e.Name, e.Format, body2); perr == nil && len(r2.Outbounds) > 0 {
 						slog.Info("subscribe: discovered ua override",
@@ -160,6 +181,14 @@ func (m *Manager) Refresh(ctx context.Context) ([]SubscriptionResult, error) {
 					}
 				}
 			}
+		}
+		if usage != nil {
+			m.mu.Lock()
+			if m.usage == nil {
+				m.usage = make(map[string]Usage)
+			}
+			m.usage[e.Name] = *usage
+			m.mu.Unlock()
 		}
 		if fetchErr != nil {
 			if firstErr == nil {

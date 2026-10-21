@@ -63,3 +63,64 @@ export function splitNode(tag: string): { sub: string; node: string } {
   const i = tag.indexOf('/');
   return i < 0 ? { sub: '', node: tag } : { sub: tag.slice(0, i), node: tag.slice(i + 1) };
 }
+
+/** Bytes in the 1024-based units providers show ("500G" plans are 500 GiB). */
+export function fmtBytes(v?: number | null): string {
+  if (v == null || v < 0) return '—';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let n = v;
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024;
+    i++;
+  }
+  return (i === 0 ? String(n) : n.toFixed(1).replace(/\.0$/, '')) + ' ' + units[i];
+}
+
+export type Level = 'ok' | 'warn' | 'bad';
+
+export interface UsageView {
+  used: number;
+  total: number; // 0 = no quota reported
+  remaining: number; // total - used, may be negative (over quota)
+  pctUsed: number; // 0-100+, 0 when no quota
+  quotaLevel: Level;
+  daysLeft: number | null; // whole days until expiry, null when none reported
+  expireLevel: Level;
+  level: Level; // worse of the two
+}
+
+const worse = (a: Level, b: Level): Level => (a === 'bad' || b === 'bad' ? 'bad' : a === 'warn' || b === 'warn' ? 'warn' : 'ok');
+
+/**
+ * Renewal / top-up urgency for one subscription. Quota: ≤5% left is bad,
+ * ≤20% warn. Expiry: ≤3 days (or past) bad, ≤7 days warn. 2026-10-18's
+ * 沃迪 outage was a quota at 100.3% that nothing displayed.
+ */
+export function usageView(u: { upload_bytes: number; download_bytes: number; total_bytes: number; expire?: string }, now = Date.now()): UsageView {
+  const used = (u.upload_bytes || 0) + (u.download_bytes || 0);
+  const total = u.total_bytes || 0;
+  const remaining = total - used;
+  const pctUsed = total > 0 ? (used / total) * 100 : 0;
+  const quotaLevel: Level = total <= 0 ? 'ok' : remaining <= total * 0.05 ? 'bad' : remaining <= total * 0.2 ? 'warn' : 'ok';
+  let daysLeft: number | null = null;
+  let expireLevel: Level = 'ok';
+  if (u.expire) {
+    const t = new Date(u.expire).getTime();
+    if (!isNaN(t)) {
+      // Rounded away from now: 4.2 days left reads "剩 5 天", 2 hours past
+      // reads "已过期 1 天" — never "剩 0 天" for a plan that still works.
+      const ms = t - now;
+      daysLeft = ms >= 0 ? Math.ceil(ms / 86400000) : -Math.ceil(-ms / 86400000);
+      expireLevel = daysLeft <= 3 ? 'bad' : daysLeft <= 7 ? 'warn' : 'ok';
+    }
+  }
+  return { used, total, remaining, pctUsed, quotaLevel, daysLeft, expireLevel, level: worse(quotaLevel, expireLevel) };
+}
+
+export function fmtDate(s?: string | null): string {
+  if (!s) return '—';
+  const d = new Date(s);
+  if (isNaN(d.getTime())) return s;
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}

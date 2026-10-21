@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/leap-gateway/leap-gateway/internal/config"
+	"github.com/leap-gateway/leap-gateway/internal/subscribe"
 )
 
 type subscriptionDTO struct {
@@ -19,10 +21,37 @@ type subscriptionDTO struct {
 	UserAgent   string `json:"user_agent,omitempty"`
 	NodesCount  int    `json:"nodes_count,omitempty"`
 	LastRefresh string `json:"last_refresh,omitempty"`
+	// Usage is the provider's own quota / expiry report, absent when the
+	// provider sends no subscription-userinfo header. Read-only: ignored
+	// on POST / PUT.
+	Usage *usageDTO `json:"usage,omitempty"`
+}
+
+type usageDTO struct {
+	UploadBytes   int64 `json:"upload_bytes"`
+	DownloadBytes int64 `json:"download_bytes"`
+	// TotalBytes 0 = the provider reported no quota.
+	TotalBytes int64  `json:"total_bytes"`
+	Expire     string `json:"expire,omitempty"` // RFC 3339 UTC; absent = none reported
+	FetchedAt  string `json:"fetched_at"`       // when this report was read
+}
+
+func toUsageDTO(u subscribe.Usage) *usageDTO {
+	d := &usageDTO{
+		UploadBytes:   u.Upload,
+		DownloadBytes: u.Download,
+		TotalBytes:    u.Total,
+		FetchedAt:     u.FetchedAt.UTC().Format(time.RFC3339),
+	}
+	if !u.Expire.IsZero() {
+		d.Expire = u.Expire.UTC().Format(time.RFC3339)
+	}
+	return d
 }
 
 func (s *Server) handleSubscriptionsGet(w http.ResponseWriter, _ *http.Request) {
 	results, last := s.deps.Subscribe.Snapshot()
+	usage := s.deps.Subscribe.Usage()
 	nodesByName := make(map[string]int, len(results))
 	for _, r := range results {
 		nodesByName[r.Name] = len(r.Outbounds)
@@ -36,6 +65,9 @@ func (s *Server) handleSubscriptionsGet(w http.ResponseWriter, _ *http.Request) 
 			Format:     e.Format,
 			UserAgent:  e.UserAgent,
 			NodesCount: nodesByName[e.Name],
+		}
+		if u, ok := usage[e.Name]; ok {
+			dto.Usage = toUsageDTO(u)
 		}
 		if !last.IsZero() {
 			dto.LastRefresh = last.UTC().Format("2006-01-02T15:04:05Z")

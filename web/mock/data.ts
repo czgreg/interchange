@@ -20,6 +20,8 @@ const SUBNET = '10.8.11.0/24';
 const iso = (msAgo: number) => new Date(Date.now() - msAgo).toISOString();
 const MIN = 60_000;
 const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+const GiB = 1024 ** 3;
 
 interface Seed {
   name: string;
@@ -255,6 +257,7 @@ export const initialSubs = (): Subscription[] => [
     user_agent: 'clash.meta',
     nodes_count: 35,
     last_refresh: iso(52 * MIN),
+    usage: { upload_bytes: 0.4 * GiB, download_bytes: 27 * GiB, total_bytes: 500 * GiB, expire: iso(-22 * DAY), fetched_at: iso(52 * MIN) },
   },
   {
     name: 'skyline',
@@ -264,6 +267,8 @@ export const initialSubs = (): Subscription[] => [
     user_agent: 'sing-box/1.10.7',
     nodes_count: 45,
     last_refresh: iso(52 * MIN),
+    // Expiring soon.
+    usage: { upload_bytes: 1.2 * GiB, download_bytes: 44 * GiB, total_bytes: 300 * GiB, expire: iso(-5 * DAY), fetched_at: iso(52 * MIN) },
   },
   {
     name: 'atlas',
@@ -272,6 +277,8 @@ export const initialSubs = (): Subscription[] => [
     format: 'clash',
     nodes_count: 46,
     last_refresh: iso(52 * MIN),
+    // Over quota (the 2026-10-18 shape: nodes still listed, all dead).
+    usage: { upload_bytes: 2 * GiB, download_bytes: 499.6 * GiB, total_bytes: 500 * GiB, expire: iso(-36 * DAY), fetched_at: iso(52 * MIN) },
   },
 ];
 

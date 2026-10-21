@@ -258,10 +258,19 @@ override 不 sticky：NodeScorer 只管 us-pool 成员，不回写 selector 指�
     "format": "auto",
     "user_agent": "sing-box/1.10.7",
     "nodes_count": 6,
-    "last_refresh": "2026-06-06T12:00:00Z"
+    "last_refresh": "2026-06-06T12:00:00Z",
+    "usage": {
+      "upload_bytes": 1024,
+      "download_bytes": 48900000000,
+      "total_bytes": 322100000000,
+      "expire": "2026-11-10T00:00:00Z",
+      "fetched_at": "2026-06-06T12:00:00Z"
+    }
   }
 ]
 ```
+
+`usage` 是服务商自己通过 `subscription-userinfo` 响应头报的套餐状态：已用 = upload + download，`total_bytes` 为 0 表示服务商没报总量（不限量或按时长计费），没有 `expire` 表示没报到期时间。服务商不发这个头时整个 `usage` 字段缺省。拉取失败时保留上一次读到的值，`fetched_at` 是这份数据的读取时间，可能早于 `last_refresh`。只读字段，POST / PUT 时忽略。
 
 ## POST /api/subscriptions
 

@@ -177,6 +177,16 @@ export interface Subscription {
   user_agent?: string;
   nodes_count?: number;
   last_refresh?: string;
+  usage?: SubscriptionUsage; // absent: provider sends no subscription-userinfo
+}
+
+/** Provider-reported plan state (subscription-userinfo header). */
+export interface SubscriptionUsage {
+  upload_bytes: number;
+  download_bytes: number;
+  total_bytes: number; // 0 = no quota reported
+  expire?: string; // absent = no expiry reported
+  fetched_at: string; // kept across failed fetches, may predate last_refresh
 }
 
 export interface RefreshInterval {
