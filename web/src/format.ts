@@ -99,7 +99,9 @@ const worse = (a: Level, b: Level): Level => (a === 'bad' || b === 'bad' ? 'bad'
  */
 export function usageView(u: { upload_bytes: number; download_bytes: number; total_bytes: number; expire?: string }, now = Date.now()): UsageView {
   const used = (u.upload_bytes || 0) + (u.download_bytes || 0);
-  const total = u.total_bytes || 0;
+  // A "quota" under 1 MiB is not a real plan: momo云 sends total=31 (bytes)
+  // with download=5. Treat it as not reported rather than showing 5 B / 31 B.
+  const total = (u.total_bytes || 0) >= 1024 * 1024 ? u.total_bytes : 0;
   const remaining = total - used;
   const pctUsed = total > 0 ? (used / total) * 100 : 0;
   const quotaLevel: Level = total <= 0 ? 'ok' : remaining <= total * 0.05 ? 'bad' : remaining <= total * 0.2 ? 'warn' : 'ok';
