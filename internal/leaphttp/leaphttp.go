@@ -64,6 +64,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -135,8 +136,10 @@ func (r *fallbackRT) RoundTrip(req *http.Request) (*http.Response, error) {
 	if !isTransportError(err) {
 		return resp, err
 	}
+	// err is not logged as-is either: the proxy transport's errors can quote
+	// the request URL. See RedactURL.
 	slog.Warn("leaphttp: primary failed, retrying via direct",
-		"label", r.label, "url", req.URL.String(), "err", err)
+		"label", r.label, "url", RedactURL(req.URL.String()), "err", RedactErr(err, req.URL.String()))
 	// Body rewind is the caller's responsibility via req.GetBody — see
 	// package doc. GET/HEAD have no body so this is moot for current
 	// callers.
@@ -161,4 +164,46 @@ func isTransportError(err error) bool {
 		return false
 	}
 	return true
+}
+
+// RedactURL reduces a URL to scheme://host for logs, events and error
+// strings. Subscription URLs carry their credential in the query
+// (?token=...) or in the path (/link/<token>, /s/<token>), and there is no
+// reliable way to tell which segment is the secret, so both go. Those
+// strings reach the journal and the Lark webhook — caught 2026-10-19, when a
+// 403 printed a full subscription token into the journal and the
+// subscription_unhealthy event.
+//
+// An unparseable input yields a fixed placeholder rather than the input.
+func RedactURL(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return "<redacted-url>"
+	}
+	out := u.Scheme + "://" + u.Host
+	if (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		out += "/…"
+	}
+	return out
+}
+
+// RedactErr returns err with every occurrence of raw replaced by
+// RedactURL(raw). A top-level *url.Error (what http.Client.Do returns) is
+// copied with its URL rewritten, so callers can still errors.As it and
+// net.Error timeouts still report as such; anything else is flattened to its
+// redacted text.
+func RedactErr(err error, raw string) error {
+	if err == nil || raw == "" || !strings.Contains(err.Error(), raw) {
+		return err
+	}
+	red := RedactURL(raw)
+	if ue, ok := err.(*url.Error); ok {
+		cp := *ue
+		cp.URL = strings.ReplaceAll(cp.URL, raw, red)
+		if cp.Err != nil && strings.Contains(cp.Err.Error(), raw) {
+			cp.Err = errors.New(strings.ReplaceAll(cp.Err.Error(), raw, red))
+		}
+		return &cp
+	}
+	return errors.New(strings.ReplaceAll(err.Error(), raw, red))
 }

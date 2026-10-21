@@ -180,3 +180,19 @@ func TestNewClient_BadProxyURL_DegradeToDirect(t *testing.T) {
 		t.Errorf("expected 200 with 1 server hit, got status=%d hits=%d", resp.StatusCode, cnt.Load())
 	}
 }
+
+func TestRedactURL(t *testing.T) {
+	cases := map[string]string{
+		"https://198.51.100.7:36666/hxvip?token=deadbeef": "https://198.51.100.7:36666/…",
+		"https://sub.example/link/Qm9xYz?clash=3":         "https://sub.example/…",
+		"https://user:pw@sub.example/":                    "https://sub.example",
+		"https://sub.example":                             "https://sub.example",
+		"not a url":                                       "<redacted-url>",
+		"://bad":                                          "<redacted-url>",
+	}
+	for in, want := range cases {
+		if got := RedactURL(in); got != want {
+			t.Errorf("RedactURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
