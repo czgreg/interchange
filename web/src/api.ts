@@ -21,10 +21,13 @@ import type {
   Healthz,
   NodesHealth,
   RefreshInterval,
+  ResolvedWhitelist,
+  RuleSets,
   Status,
   Subscription,
   TerminalAssignment,
   Transitions,
+  Whitelist,
 } from './types';
 
 let base = '';
@@ -113,3 +116,15 @@ export const refreshSubscriptions = () =>
 
 export const setRefreshInterval = (seconds: number) =>
   request<RefreshInterval>('/api/subscribe/refresh-interval', { method: 'PUT', ...json({ seconds }) });
+
+// Whitelist PUT is a whole-document replace (not a patch) and reloads
+// mihomo. Its `mode` is authoritative for data_plane.route.mode; sending
+// mode="overseas" with empty lists is the only way to intentionally clear.
+export const getWhitelist = () => request<Whitelist>('/api/whitelist');
+
+export const putWhitelist = (wl: Whitelist) =>
+  request<Whitelist>('/api/whitelist', { method: 'PUT', ...json(wl) });
+
+export const getRuleSets = () => request<RuleSets>('/api/rule-sets');
+
+export const getWhitelistResolved = () => request<ResolvedWhitelist>('/api/whitelist/resolved');

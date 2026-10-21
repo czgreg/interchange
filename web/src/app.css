@@ -232,3 +232,8 @@ code { padding: 1px 5px; border-radius: 4px; background: var(--color-fill-2); }
 
 /* Subscriptions: quota / expiry cells */
 .usage-sub { font-size: 12px; line-height: 18px; }
+
+/* Whitelist: literal-rule input columns */
+.wl-field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 4px; }
+.wl-label { font-size: 13px; font-weight: 500; }
+.wl-label .dim { font-weight: 400; font-family: var(--monospace, monospace); }

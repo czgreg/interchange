@@ -8,10 +8,14 @@ import type {
   NodeHealth,
   NodesHealth,
   ProbeResult,
+  ResolvedWhitelist,
+  RuleSetSide,
+  RuleSets,
   Status,
   Subscription,
   TerminalAssignment,
   Transition,
+  Whitelist,
 } from '../src/types';
 
 const PROBES = ['openai-api', 'anthropic-api', 'accounts.google.com', 'github'];
@@ -335,5 +339,90 @@ export function terminal(ip: string): TerminalAssignment {
     active_node: p.alive ? 'primary' : s.alive ? 'secondary' : '',
     primary: { name: p.name, alive: p.alive, health: p },
     secondary: { name: s.name, alive: s.alive, health: s },
+  };
+}
+
+// ── Whitelist ────────────────────────────────────────────────────────────
+// Mirrors GET /api/whitelist, /api/rule-sets and /api/whitelist/resolved.
+// The catalog is a small excerpt; installed=false exercises the 未下载 badge.
+
+const CATALOG_GEOSITE: [string, string, boolean][] = [
+  ['geosite-google', 'tech', true],
+  ['geosite-youtube', 'tech', true],
+  ['geosite-openai', 'tech', true],
+  ['geosite-anthropic', 'tech', true],
+  ['geosite-bing', 'tech', true],
+  ['geosite-github', 'tech', true],
+  ['geosite-netflix', 'streaming', true],
+  ['geosite-spotify', 'streaming', false],
+  ['geosite-telegram', 'social', true],
+  ['geosite-twitter', 'social', true],
+  ['geosite-notion', 'productivity', false],
+  ['geosite-figma', 'productivity', true],
+];
+const CATALOG_GEOIP: [string, string, boolean][] = [
+  ['geoip-google', 'app', true],
+  ['geoip-facebook', 'app', true],
+  ['geoip-twitter', 'app', true],
+  ['geoip-netflix', 'app', true],
+  ['geoip-telegram', 'app', true],
+  ['geoip-cloudflare', 'tech', false],
+];
+
+export function whitelist(): Whitelist {
+  return {
+    mode: 'whitelist',
+    geosites: ['geosite-google', 'geosite-openai', 'geosite-anthropic', 'geosite-github'],
+    geoips: ['geoip-telegram'],
+    domain_suffix: ['ipinfo.io', 'cursor.com', 'figma.com'],
+    ip_cidr: ['149.154.0.0/16', '91.108.0.0/16'],
+    fake_ip_skip: ['+.paigod.work', '+.feilian.cn'],
+  };
+}
+
+export function ruleSets(selected: Whitelist): RuleSets {
+  const side = (rows: [string, string, boolean][], picked: string[]): RuleSetSide => ({
+    catalog: rows.map(([name, category, installed]) => ({
+      name,
+      url: `https://example.invalid/${name}.srs`,
+      category,
+      installed,
+      selected: picked.includes(name),
+    })),
+  });
+  return {
+    geosites: {
+      catalog: side(CATALOG_GEOSITE, selected.geosites).catalog,
+      domain_suffix_examples: ['anthropic.com', 'claude.ai', 'cursor.com', 'figma.com', 'quora.com'],
+    },
+    geoips: {
+      catalog: side(CATALOG_GEOIP, selected.geoips).catalog,
+      ip_cidr_examples: ['149.154.0.0/16', '91.108.0.0/16'],
+    },
+  };
+}
+
+export function resolvedWhitelist(wl: Whitelist): ResolvedWhitelist {
+  const domains = [
+    ...wl.domain_suffix,
+    'google.com', 'gstatic.com', 'googleapis.com', 'youtube.com', 'ytimg.com',
+    'openai.com', 'oaistatic.com', 'oaiusercontent.com',
+    'anthropic.com', 'claude.ai',
+    'github.com', 'githubusercontent.com', 'githubassets.com',
+  ];
+  const ip_cidrs = [...wl.ip_cidr, '142.250.0.0/15', '104.18.0.0/15'];
+  return {
+    input: {
+      geosites: wl.geosites,
+      geoips: wl.geoips,
+      domain_suffix: wl.domain_suffix,
+      ip_cidr: wl.ip_cidr,
+    },
+    domains,
+    ip_cidrs,
+    domains_count: 2460,
+    ip_cidrs_count: 6694,
+    last_built_at: iso(30 * MIN),
+    source: 'https://cdn.jsdelivr.net/gh/v2fly/domain-list-community@master/data/',
   };
 }

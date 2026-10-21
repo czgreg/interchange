@@ -193,6 +193,49 @@ export interface RefreshInterval {
   seconds: number;
 }
 
+/** data_plane.route.whitelist — what crosses the border via the airport. */
+export interface Whitelist {
+  mode: 'whitelist' | 'overseas' | string;
+  geosites: string[];
+  geoips: string[];
+  domain_suffix: string[];
+  ip_cidr: string[];
+  fake_ip_skip: string[];
+}
+
+export interface RuleSetEntry {
+  name: string;
+  url: string;
+  category: string;
+  installed: boolean; // .srs already on disk; false = downloaded on next PUT
+  selected: boolean; // referenced by the current whitelist
+}
+
+export interface RuleSetSide {
+  catalog: RuleSetEntry[];
+  domain_suffix_examples?: string[];
+  ip_cidr_examples?: string[];
+}
+
+/** GET /api/rule-sets — the embedded catalog the PUT validates against. */
+export interface RuleSets {
+  geosites: RuleSetSide;
+  geoips: RuleSetSide;
+}
+
+/** GET /api/whitelist/resolved — flat lists for FeiLian's 极速模式. */
+export interface ResolvedWhitelist {
+  input: { geosites: string[]; geoips: string[]; domain_suffix: string[]; ip_cidr: string[] };
+  domains: string[];
+  ip_cidrs: string[];
+  domains_count: number;
+  ip_cidrs_count: number;
+  last_built_at: string;
+  source?: string;
+  stale?: boolean;
+  last_error?: string;
+}
+
 export interface Transition {
   at: string;
   type: string; // auto_swap | emergency_evict | emergency_swap | rollback

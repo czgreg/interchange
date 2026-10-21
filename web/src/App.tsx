@@ -19,6 +19,7 @@ import {
   IconMoonFill,
   IconPoweroff,
   IconRefresh,
+  IconSafe,
   IconSearch,
   IconStorage,
   IconSunFill,
@@ -34,6 +35,7 @@ import Login from './Login';
 import Overview from './pages/Overview';
 import Nodes from './pages/Nodes';
 import Subscriptions from './pages/Subscriptions';
+import WhitelistPage from './pages/Whitelist';
 import Terminal from './pages/Terminal';
 import TransitionsPage from './pages/Transitions';
 
@@ -43,6 +45,7 @@ const VIEWS = [
   { key: 'overview', title: '总览', desc: '数据通路、出口与池规模', icon: <IconDashboard /> },
   { key: 'nodes', title: '节点状态', desc: '候选节点打分与站点探针', icon: <IconStorage /> },
   { key: 'subs', title: '订阅管理', desc: '机场订阅与周期刷新', icon: <IconLink /> },
+  { key: 'whitelist', title: '白名单', desc: '分流规则：走机场的域名 / IP', icon: <IconSafe /> },
   { key: 'terminal', title: '终端查询', desc: '按员工 IP 查出口 —— 报「慢 / 打不开」时的第一入口', icon: <IconSearch /> },
   { key: 'transitions', title: '池变更审计', desc: '池成员变更历史与隔离名单', icon: <IconHistory /> },
 ] as const;
@@ -237,6 +240,7 @@ export default function App() {
           {view === 'overview' && <Overview snap={snap} onNavigate={go} />}
           {view === 'nodes' && <Nodes snap={snap} />}
           {view === 'subs' && <Subscriptions snap={snap} reload={() => loadAll(true)} />}
+          {view === 'whitelist' && <WhitelistPage />}
           {view === 'terminal' && <Terminal snap={snap} />}
           {view === 'transitions' && <TransitionsPage snap={snap} />}
         </Layout.Content>

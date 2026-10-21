@@ -37,6 +37,7 @@ function handler(): Connect.NextHandleFunction {
   let subs = data.initialSubs();
   let interval = 0;
   let refreshing = false;
+  let wl = data.whitelist();
 
   return async (req, res, next) => {
     const url = new URL(req.url || '/', 'http://mock');
@@ -55,6 +56,24 @@ function handler(): Connect.NextHandleFunction {
       await sleep(250);
       return send(res, 200, data.terminal(ip));
     }
+
+    if (path === '/api/rule-sets') return send(res, 200, data.ruleSets(wl));
+    if (path === '/api/whitelist') {
+      if (method === 'PUT') {
+        const b = await readBody(req);
+        await sleep(2500); // real PUT re-renders + reloads mihomo
+        wl = {
+          mode: String(b.mode || wl.mode),
+          geosites: b.geosites || [],
+          geoips: b.geoips || [],
+          domain_suffix: b.domain_suffix || [],
+          ip_cidr: b.ip_cidr || [],
+          fake_ip_skip: b.fake_ip_skip || [],
+        };
+      }
+      return send(res, 200, wl);
+    }
+    if (path === '/api/whitelist/resolved') return send(res, 200, data.resolvedWhitelist(wl));
 
     if (path === '/api/subscribe/refresh-interval') {
       if (method === 'PUT') interval = Number((await readBody(req)).seconds) || 0;
