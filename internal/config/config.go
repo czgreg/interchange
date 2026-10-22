@@ -315,8 +315,8 @@ type DNSConfig struct {
 	// proxy-server-nameserver ("psn") is a separate resolver instance from
 	// `nameserver`, and a DoH frontend that answers NXDOMAIN for a name
 	// that really exists produces "dns resolve failed: couldn't find ip" at
-	// dial time. Measured on node 92 (2026-08-12) against the ash
-	// provider's ingress provider-ingress.example: doh.pub's DoH
+	// dial time. Measured on node 92 (2026-08-12) against one provider's
+	// ingress domain: doh.pub's DoH
 	// frontend returned NXDOMAIN 0/3 while plain UDP to 119.29.29.29 (same
 	// operator, DNSPod) resolved 5/5. The two frontends do not share
 	// recursion state.
@@ -352,8 +352,8 @@ type DNSConfig struct {
 	// dominates integrity, but that tradeoff should be made per-domain, not
 	// globally.
 	//
-	// Accepts "provider.example", ".provider.example", or "+.provider.example" — all normalize to
-	// mihomo's "+.provider.example" wildcard key form.
+	// Accepts "provider.example", ".provider.example", or "+.provider.example"
+	// — all normalize to mihomo's "+.provider.example" wildcard key form.
 	//
 	// Supported since mihomo v1.19.26 (config/config.go:240); verified with
 	// `mihomo -t` on the node before rollout.

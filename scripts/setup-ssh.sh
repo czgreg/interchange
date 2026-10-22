@@ -6,18 +6,20 @@
 # succeeds, all `make deploy-*` targets work without password prompts.
 #
 # Usage:
-#   ./scripts/setup-ssh.sh                        # default: <user>@<host>
 #   ./scripts/setup-ssh.sh user@host
 #
 # Env:
-#   SSH_PASSWORD  required for the initial password-auth ssh (default: REDACTED for PoC)
+#   SSH_PASSWORD  required for the initial password-auth ssh (no default)
+#   LEAP_NODE     optional default for <user>@<host> when no argument is given
 #
 # Idempotent — safe to re-run.
 
 set -euo pipefail
 
-NODE="${1:-<user>@<host>}"
-SUDO_PASS="${SSH_PASSWORD:-REDACTED}"
+NODE="${1:-${LEAP_NODE:-}}"
+[ -n "$NODE" ] || { echo "usage: $0 <user>@<host> (or set LEAP_NODE=<user>@<host>)" >&2; exit 1; }
+SUDO_PASS="${SSH_PASSWORD:-}"
+[ -n "$SUDO_PASS" ] || { echo "SSH_PASSWORD is required for the initial password-auth ssh" >&2; exit 1; }
 
 PUB=""
 for k in ~/.ssh/id_ed25519.pub ~/.ssh/id_rsa.pub; do

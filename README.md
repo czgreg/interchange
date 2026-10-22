@@ -193,9 +193,11 @@ make redeploy-full NODE=<user>@<node-ip>
 make deploy-fast NODE=<user>@<node-ip>
 ```
 
-`Makefile` 里的 `deploy-92` / `redeploy-92` 是作者生产节点的快捷方式，
-`NODE` 和 `REMOTE_USER` 都可以覆盖 —— 换成自己的节点用
-`make deploy-fast NODE=<user>@<host>` 或 `make redeploy-full NODE=<user>@<host>`。
+节点身份（用户名与地址）**不写进仓库**：复制 `local.mk.example` 为
+`local.mk`（已 gitignore），填入 `LEAP_NODE=<user>@<host>`。`deploy-92` /
+`redeploy-92` 使用这份配置；`NODE` / `REMOTE_USER` 仍可临时覆盖，换成自己的
+节点用 `make deploy-fast NODE=<user>@<host>` 或
+`make redeploy-full NODE=<user>@<host>`。
 
 配置飞书告警（可选，secret 不落 yaml）：
 

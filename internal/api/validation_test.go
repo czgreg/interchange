@@ -13,7 +13,7 @@ func TestMaskURLToken(t *testing.T) {
 	}{
 		{
 			in:      "https://yuyun.example/sub?token=example-token-value-0001",
-			want:    "3f18***8960",
+			want:    "exam***0001",
 			mustNot: "example-token-value-0001",
 		},
 		{

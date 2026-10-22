@@ -18,11 +18,15 @@
 # 首次使用：
 #   make setup-ssh NODE=<user>@<host>
 
-# 92 is the only live node — 89 was decommissioned 2026-08-31. A bare
-# `make deploy-fast` / `make status` therefore targets production; override
-# with NODE=<user>@<host> for any other host.
-NODE        ?= <user>@<host>
-NODE_92     := <user>@<host>
+# 92 is the only live node — 89 was decommissioned 2026-08-31.
+# Node identity is operator-specific, so it lives in local.mk (gitignored):
+#   LEAP_NODE ?= <user>@<host>
+# A bare `make deploy-fast` / `make status` therefore targets production;
+# override with NODE=<user>@<host> for any other host.
+-include local.mk
+NODE        ?= $(LEAP_NODE)
+NODE_92     := $(NODE)
+NODE_USER   := $(word 1,$(subst @, ,$(NODE)))
 NODE_HOST   := $(word 2,$(subst @, ,$(NODE)))
 LEAP_API    ?= http://$(NODE_HOST):18080
 # Bearer token for the control-plane API (api.token in gateway.yaml).
@@ -86,11 +90,13 @@ stage:  ## 打全量部署 tarball (build/leap-stage.tgz)
 
 .PHONY: deploy-fast
 deploy-fast: build-linux  ## ⚡ 热替换二进制 + 重启 (~10s)  NODE=<user>@<host>
-	scripts/deploy.sh --skip-build $(NODE_HOST)
+	@test -n "$(NODE_HOST)" || { echo "NODE is unset: cp local.mk.example local.mk && set LEAP_NODE=<user>@<host>" >&2; exit 1; }
+	REMOTE_USER=$(NODE_USER) scripts/deploy.sh --skip-build $(NODE_HOST)
 
 .PHONY: deploy-92
-deploy-92: build-linux  ## deploy to production 92
-	scripts/deploy.sh --skip-build 192.0.2.10
+deploy-92: build-linux  ## deploy to the production node (NODE from local.mk)
+	@test -n "$(NODE_HOST)" || { echo "NODE is unset: cp local.mk.example local.mk && set LEAP_NODE=<user>@<host>" >&2; exit 1; }
+	REMOTE_USER=$(NODE_USER) scripts/deploy.sh --skip-build $(NODE_HOST)
 
 .PHONY: deploy-yaml
 deploy-yaml:  ## 仅推 gateway.yaml + 重启  GATEWAY_YAML=./path/to/yaml
@@ -102,11 +108,12 @@ deploy-yaml:  ## 仅推 gateway.yaml + 重启  GATEWAY_YAML=./path/to/yaml
 
 .PHONY: redeploy-full
 redeploy-full:  ## ★ 安全全量重装：先拉节点 yaml，再 stage+install+verify  NODE=<user>@<host>
-	./scripts/redeploy-full.sh $(NODE_HOST)
+	REMOTE_USER=$(NODE_USER) ./scripts/redeploy-full.sh $(NODE_HOST)
 
 .PHONY: redeploy-92
-redeploy-92:  ## redeploy-full 到 92（pulls 92's yaml first）
-	./scripts/redeploy-full.sh 192.0.2.10
+redeploy-92:  ## redeploy-full to the production node (NODE from local.mk)
+	@test -n "$(NODE_HOST)" || { echo "NODE is unset: cp local.mk.example local.mk && set LEAP_NODE=<user>@<host>" >&2; exit 1; }
+	REMOTE_USER=$(NODE_USER) ./scripts/redeploy-full.sh $(NODE_HOST)
 
 .PHONY: deploy-full-LOCAL-YAML
 deploy-full-LOCAL-YAML: stage  ## ⚠️ 全量重装，使用本地 ./gateway.yaml（容易踩雷；优先用 redeploy-full）
@@ -157,3 +164,13 @@ setup-ssh:  ## ★ 一次性推公钥 + NOPASSWD sudo（先跑！）  NODE=<user
 .PHONY: clean
 clean:  ## 清理 build 产物
 	rm -rf build/
+
+# ---------------------------------------------------------------------------
+# Hygiene
+# ---------------------------------------------------------------------------
+
+.PHONY: check-secrets
+check-secrets:  ## 扫描工作区 + git 历史中的凭据（需要 gitleaks）
+	@command -v gitleaks >/dev/null || { echo "gitleaks not installed: brew install gitleaks" >&2; exit 1; }
+	gitleaks dir . --config .gitleaks.toml --redact --no-banner
+	gitleaks git . --config .gitleaks.toml --redact --no-banner

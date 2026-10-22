@@ -1,0 +1,8 @@
+# Copy to local.mk (gitignored) and fill in your node.
+#
+# local.mk is included by the Makefile; it is the only place the deploy
+# user and host live, so the repo itself carries no operator identity.
+#
+#   cp local.mk.example local.mk
+#   $EDITOR local.mk
+LEAP_NODE ?= <user>@<host>

@@ -497,7 +497,7 @@ curl -H "Authorization: Bearer ..." \
 
 ```bash
 curl -H "Authorization: Bearer ..." \
-  "http://leap-89:18080/api/pool/transitions?limit=20"
+  "http://localhost:18080/api/pool/transitions?limit=20"
 ```
 
 ```json
@@ -548,7 +548,7 @@ curl -H "Authorization: Bearer ..." \
 ```bash
 curl -X POST -H "Authorization: Bearer ..." -H "Content-Type: application/json" \
   -d '{"steps": 1, "quarantine_seconds": 3600}' \
-  http://leap-89:18080/api/pool/rollback
+  http://localhost:18080/api/pool/rollback
 ```
 
 请求体（全部可选）：
@@ -618,7 +618,7 @@ curl -X POST -H "Authorization: Bearer ..." -H "Content-Type: application/json" 
     "secret": "your-signing-secret",
     "signature_required": true
   }' \
-  http://leap-89:18080/api/notifications/lark
+  http://localhost:18080/api/notifications/lark
 ```
 
 字段：
@@ -646,7 +646,7 @@ curl -X POST -H "Authorization: Bearer ..." -H "Content-Type: application/json" 
 
 ```bash
 curl -X DELETE -H "Authorization: Bearer ..." \
-  http://leap-89:18080/api/notifications/lark
+  http://localhost:18080/api/notifications/lark
 ```
 
 返回：post-deletion 的 `Status` body，可见 `webhook_configured: false`。
@@ -659,7 +659,7 @@ curl -X DELETE -H "Authorization: Bearer ..." \
 
 ```bash
 curl -X POST -H "Authorization: Bearer ..." \
-  http://leap-89:18080/api/notifications/test
+  http://localhost:18080/api/notifications/test
 ```
 
 成功：
@@ -682,7 +682,7 @@ curl -X POST -H "Authorization: Bearer ..." \
 
 ```bash
 curl -H "Authorization: Bearer ..." \
-  "http://leap-89:18080/api/notifications/recent?limit=20"
+  "http://localhost:18080/api/notifications/recent?limit=20"
 ```
 
 ```json

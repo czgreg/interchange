@@ -1,0 +1,25 @@
+# gitleaks configuration — baseline for this repo.
+#
+#   make check-secrets        # working tree + full git history
+#   gitleaks dir . --config .gitleaks.toml
+#   gitleaks git . --config .gitleaks.toml
+#
+# Rules are gitleaks' default set (extend.useDefault). The allowlist below
+# only covers generated artifacts and the obviously synthetic fixtures that
+# the tests must carry to exercise URL masking / URI parsing.
+title = "interchange"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Generated build output and synthetic test fixtures"
+paths = [
+  '''^build/''',
+  '''^web/node_modules/''',
+]
+regexes = [
+  '''example-token-value-0001''',
+  '''deadbeef''',
+  '''0123456789abcdef0123456789abcdef''',
+]

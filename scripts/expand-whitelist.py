@@ -33,7 +33,7 @@ V2FLY_BASES = [
     # raw.githubusercontent fallback for non-CN runs / when jsdelivr stale.
     "https://raw.githubusercontent.com/v2fly/domain-list-community/master/data/",
 ]
-DEFAULT_API = "192.0.2.10:18080"
+DEFAULT_API = os.environ.get("LEAP_API", "127.0.0.1:18080")
 
 
 def fetch_v2fly(name: str) -> str:

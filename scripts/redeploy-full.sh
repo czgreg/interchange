@@ -12,7 +12,7 @@
 #   scripts/redeploy-full.sh <host>            # e.g. 192.0.2.10
 #
 # Env:
-#   REMOTE_USER       SSH user (default operator)
+#   REMOTE_USER       SSH user (required; make passes it from NODE)
 #   GOARCH            target arch (default amd64)
 
 set -euo pipefail
@@ -23,7 +23,8 @@ cd "$REPO_ROOT"
 HOST="${1:-}"
 [ -n "$HOST" ] || { echo "usage: $0 <host>" >&2; exit 1; }
 
-REMOTE_USER="${REMOTE_USER:-operator}"
+REMOTE_USER="${REMOTE_USER:-}"
+[ -n "$REMOTE_USER" ] || { echo "REMOTE_USER is unset (set it, or use make with NODE=<user>@<host>)" >&2; exit 1; }
 GOARCH="${GOARCH:-amd64}"
 TS=$(date -u +%Y%m%d-%H%M%S)
 PULLED_YAML="/tmp/gw-${HOST}-${TS}.yaml"

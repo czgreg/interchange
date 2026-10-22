@@ -12,6 +12,9 @@
 # Operator config (contains subscription tokens)
 /gateway.yaml
 
+# Operator-local node identity (user@host) — never committed
+/local.mk
+
 # Local state
 /var/
 *.db

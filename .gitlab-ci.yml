@@ -37,6 +37,22 @@ test:
     - go test ./...
 
 # ---------------------------------------------------------------------------
+# Stage: test — secret scan
+#
+# Catches tokens/UUIDs/keys committed into code, tests or docs before they
+# reach the public GitHub mirror. allow_failure is deliberate: the runner
+# image may not ship gitleaks yet, and a missing scanner must not block a
+# build. `make check-secrets` runs the same rules locally (tree + history).
+# ---------------------------------------------------------------------------
+secret-scan:
+  stage: test
+  tags: [internal]
+  allow_failure: true
+  script:
+    - command -v gitleaks || { echo "gitleaks not installed on this runner"; exit 1; }
+    - gitleaks dir . --config .gitleaks.toml --redact --no-banner
+
+# ---------------------------------------------------------------------------
 # Stage: build — compile linux/amd64 binary, archive as artifact
 # ---------------------------------------------------------------------------
 build:

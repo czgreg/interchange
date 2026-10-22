@@ -74,7 +74,7 @@ proxies:
     tls: true
     skip-cert-verify: false
     client-fingerprint: chrome
-    servername: www.ebay.com
+    servername: www.example.com
     reality-opts:
       public-key: BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB
       short-id: 33334444
@@ -85,7 +85,7 @@ proxies:
     uuid: 11111111-1111-4111-8111-111111111111
     flow: xtls-rprx-vision
     tls: true
-    servername: www.ebay.com
+    servername: www.example.com
     reality-opts:
       public-key: CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC
       short-id: 55556666

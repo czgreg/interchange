@@ -116,7 +116,7 @@ data_plane:
     node_resolver:
       - "udp://119.29.29.29"
     node_resolver_suffixes: []
-    #  - provider.example        # ash 的 ingress，2026-08-12 实测 DoH 间歇 NXDOMAIN
+    #  - provider.example  # 某 provider 的 ingress，2026-08-12 实测 DoH 间歇 NXDOMAIN
 
     # DNS preload — leap-gateway 周期性 resolve 这里列的域名，把对应真实
     # IP 灌进 mihomo 的 DNS 缓存。员工首次访问这些域名时不再付 ~400ms
@@ -136,7 +136,7 @@ data_plane:
     # 内网/私有域名后缀：写入 nameserver-policy → CN DoH，确保内网域名
     # 走国内解析（默认 nameserver 是 proxy_doh，查不到内网记录）。
     # 2026-07-06 起不再需要排除 fake-ip（改 redir-host 后所有域名本就
-    # 拿真实 IP），也不再需要加节点服务器域名（provider.example 等自动真实
+    # 拿真实 IP），也不再需要加节点服务器域名（provider 节点域名自动真实
     # IP）。任意写法被 normalizer 转成 "+." 前缀。
     fake_ip_skip_suffixes: []
 

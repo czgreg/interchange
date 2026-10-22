@@ -212,10 +212,12 @@ After that, binary-only swaps take about 10 seconds:
 make deploy-fast NODE=<user>@<node-ip>
 ```
 
-`deploy-92` / `redeploy-92` in the `Makefile` are shortcuts for the author's
-production node. For any other host use `make deploy-fast NODE=<user>@<host>`
-or `make redeploy-full NODE=<user>@<host>`. Both `NODE` and `REMOTE_USER` can
-be overridden.
+Node identity (user + address) is **not stored in the repo**: copy
+`local.mk.example` to `local.mk` (gitignored) and set
+`LEAP_NODE=<user>@<host>`. `deploy-92` / `redeploy-92` use it; `NODE` and
+`REMOTE_USER` still override per invocation, e.g.
+`make deploy-fast NODE=<user>@<host>` or
+`make redeploy-full NODE=<user>@<host>`.
 
 Configure Lark alerts (optional; the secret never lands in yaml):
 

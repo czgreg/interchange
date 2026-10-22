@@ -1,7 +1,7 @@
 #!/bin/bash
 # leap-gateway sidecar installer for FeiLian forwarding nodes.
 #
-# Run as root on the FeiLian forwarding node (e.g. <user>@<host> with sudo).
+# Run as root on the FeiLian forwarding node (e.g. <user>@<node> with sudo).
 # Idempotent — safe to re-run after edits.
 #
 # Inputs (must be present in working directory or fetched):
@@ -36,7 +36,7 @@ fail() { printf '[install][FAIL] %s\n' "$*" >&2; exit 1; }
 [ "$EUID" -eq 0 ] || fail "must run as root (sudo)"
 
 # ---------------------------------------------------------------------------
-# 1. Pre-flight checks (Stage 0 verified these on <user>@<host>, but
+# 1. Pre-flight checks (Stage 0 verified these on <user>@<node>, but
 #    re-check on every install in case node state drifted)
 
 precheck() {

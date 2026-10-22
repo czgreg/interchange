@@ -3,10 +3,10 @@
 #
 # Usage:
 #   scripts/deploy.sh <host> [<host> ...]          # deploy to given nodes
-#   scripts/deploy.sh 192.0.2.10                # deploy to 92 (production)
+#   scripts/deploy.sh 192.0.2.10                   # deploy to the given node
 #
 # Prerequisites:
-#   - SSH key auth set up (ssh-copy-id operator@<host>) — no password prompts.
+#   - SSH key auth set up (ssh-copy-id <user>@<host>) — no password prompts.
 #   - Gateway.yaml already on the node at /etc/leap/gateway.yaml.
 #     This script only updates the binary; use --update-config to also push
 #     a local gateway.yaml.
@@ -19,7 +19,7 @@
 #
 # Environment:
 #   GOARCH=arm64      cross-compile for ARM nodes (default amd64)
-#   REMOTE_USER       SSH user (default operator)
+#   REMOTE_USER       SSH user (required; make passes it from NODE)
 
 set -euo pipefail
 
@@ -27,7 +27,8 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
 
 GOARCH="${GOARCH:-amd64}"
-REMOTE_USER="${REMOTE_USER:-operator}"
+REMOTE_USER="${REMOTE_USER:-}"
+[ -n "$REMOTE_USER" ] || { echo "REMOTE_USER is unset (set it, or use make with NODE=<user>@<host>)" >&2; exit 1; }
 CONFIG_FILE=""
 SKIP_BUILD=0
 DRY_RUN=0
