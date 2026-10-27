@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"time"
@@ -32,6 +33,15 @@ type Manager struct {
 	// failed fetch keeps the previous report, which is exactly when the
 	// operator needs it (a quota-exhausted provider often answers 403).
 	usage map[string]Usage
+	// lastGood is the most recent successful parse per subscription, keyed
+	// by lastGoodKey (name + URL, so editing a subscription's URL never
+	// resurrects the old URL's nodes). A fetch_error round reuses it instead
+	// of dropping the subscription from the render: before this, one slow
+	// round took every node of that provider out of mihomo until someone
+	// refreshed again — hongxingyun on 2026-10-27, whose server answers
+	// fewer than 1 in 8 fetches within 30s. Parse errors and zero-node
+	// answers do NOT fall back: the upstream answered, and its answer wins.
+	lastGood map[string]SubscriptionResult
 
 	// onUADiscovered is called (synchronously, off the refresh goroutine)
 	// when Refresh's auto-fallback discovered a per-subscription UA that
@@ -91,6 +101,10 @@ type SubscriptionHealth struct {
 	Outcome string
 	// NodeCount is the parsed node count (0 for every non-ok outcome).
 	NodeCount int
+	// StaleNodes is how many nodes a fetch_error round carried over from the
+	// subscription's last successful fetch (see Manager.lastGood). 0 when
+	// there was nothing to carry over, and for every other outcome.
+	StaleNodes int
 	// Err is the failure detail, empty when Outcome == "ok".
 	Err string
 }
@@ -119,7 +133,9 @@ func (m *Manager) LastHealth() []SubscriptionHealth {
 }
 
 // Refresh fetches every enabled subscription and parses it. Errors per
-// subscription are logged but do not abort the whole refresh.
+// subscription are logged but do not abort the whole refresh. A fetch that
+// times out is retried once; a subscription whose fetch still fails keeps
+// its last good nodes (see Manager.lastGood).
 //
 // UA auto-discovery: when an entry has no explicit UserAgent override
 // (e.UserAgent == "") AND the first fetch with the global UA either
@@ -135,12 +151,24 @@ func (m *Manager) LastHealth() []SubscriptionHealth {
 func (m *Manager) Refresh(ctx context.Context) ([]SubscriptionResult, error) {
 	results := make([]SubscriptionResult, 0, len(m.entries))
 	health := make([]SubscriptionHealth, 0, len(m.entries))
+	good := make(map[string]SubscriptionResult, len(m.entries))
+	m.mu.RLock()
+	prevGood := m.lastGood
+	m.mu.RUnlock()
 	var firstErr error
 	for _, e := range m.entries {
 		if !e.Enabled {
 			continue
 		}
+		key := lastGoodKey(e)
 		body, usage, fetchErr := m.fetcher.Fetch(ctx, e.URL, e.UserAgent)
+		// One retry on timeout only. A slow provider often answers the
+		// second time; a 4xx/5xx (429 included) is an answer, and repeating
+		// it straight away only deepens a rate limit.
+		if isTimeout(fetchErr) && ctx.Err() == nil {
+			slog.Info("subscribe: fetch timed out, retrying once", "name", e.Name, "err", fetchErr)
+			body, usage, fetchErr = m.fetcher.Fetch(ctx, e.URL, e.UserAgent)
+		}
 		var parsed SubscriptionResult
 		var parseErr error
 		if fetchErr == nil {
@@ -194,8 +222,13 @@ func (m *Manager) Refresh(ctx context.Context) ([]SubscriptionResult, error) {
 			if firstErr == nil {
 				firstErr = fmt.Errorf("fetch %s: %w", e.Name, fetchErr)
 			}
-			health = append(health, SubscriptionHealth{
-				Name: e.Name, Outcome: "fetch_error", Err: fetchErr.Error()})
+			h := SubscriptionHealth{Name: e.Name, Outcome: "fetch_error", Err: fetchErr.Error()}
+			if prev, ok := prevGood[key]; ok {
+				h.StaleNodes = len(prev.Outbounds)
+				good[key] = prev
+				results = append(results, prev)
+			}
+			health = append(health, h)
 			continue
 		}
 		if parseErr != nil {
@@ -217,13 +250,33 @@ func (m *Manager) Refresh(ctx context.Context) ([]SubscriptionResult, error) {
 		health = append(health, SubscriptionHealth{
 			Name: e.Name, Outcome: outcome, NodeCount: len(parsed.Outbounds)})
 		results = append(results, parsed)
+		if len(parsed.Outbounds) > 0 {
+			good[key] = parsed
+		}
 	}
 	m.mu.Lock()
 	m.lastResults = results
 	m.lastRefreshed = time.Now()
 	m.lastHealth = health
+	// Rebuilt from this round only, so disabled, deleted, and re-pointed
+	// subscriptions drop out of it.
+	m.lastGood = good
 	m.mu.Unlock()
 	return results, firstErr
+}
+
+func lastGoodKey(e config.SubscriptionEntry) string {
+	return e.Name + "\x00" + e.URL
+}
+
+// isTimeout reports whether err is a client-side timeout (dial, TLS,
+// awaiting headers, or a body that stalled), as opposed to an answer.
+func isTimeout(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ne net.Error
+	return (errors.As(err, &ne) && ne.Timeout()) || errors.Is(err, context.DeadlineExceeded)
 }
 
 // alternateUA returns the "other" common subscription-client UA family for
