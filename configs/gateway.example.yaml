@@ -66,7 +66,13 @@ data_plane:
 
   clash_api:
     external_controller: "127.0.0.1:9090"
-    secret: ""
+    # Controller secret. Leave `secret` out and leap-gateway generates one on
+    # first start into secret_file (0600) — the rendered mihomo config and
+    # every in-process clash-api client pick it up. Set `secret` inline only
+    # if you must share a known value; it then lands in this yaml, which
+    # redeploy copies around and .bak files keep.
+    # secret: ""
+    secret_file: "/var/lib/leap/clash-secret"
 
   # TUN inbound that catches forwarded traffic via fwmark policy routing.
   tun:

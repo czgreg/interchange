@@ -72,6 +72,17 @@ func main() {
 		return
 	}
 
+	// Controller secret: from yaml, else from secret_file, generated on first
+	// start. Every clash-api client below reads cfg.DataPlane.ClashAPI.Secret.
+	// Runs for --validate and --render-once too: the rendered config must
+	// carry the same secret the live config will, or `mihomo -t` validates a
+	// file that differs from production in exactly the field that gates
+	// hot-reload.
+	if err := cfg.DataPlane.ClashAPI.ResolveSecret(); err != nil {
+		slog.Error("clash_api secret", "err", err)
+		os.Exit(1)
+	}
+
 	// Wire fetcher through mihomo's loopback HTTP inbound so subscription
 	// fetches egress through the pool instead of dialing overseas hosts
 	// directly into the GFW (where they time out). mihomo resolves the
@@ -401,7 +412,7 @@ func runValidate(cfg *config.Config, r api.Renderer) error {
 		return fmt.Errorf("validate: render: %w", err)
 	}
 	tmpConfig := filepath.Join(tmpDir, "config.yaml")
-	if err := os.WriteFile(tmpConfig, out, 0o644); err != nil {
+	if err := os.WriteFile(tmpConfig, out, 0o600); err != nil {
 		return fmt.Errorf("validate: write temp config: %w", err)
 	}
 	slog.Info("validate: rendered to temp", "path", tmpConfig)

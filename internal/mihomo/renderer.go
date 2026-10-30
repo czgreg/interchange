@@ -274,10 +274,11 @@ func (r *Renderer) Write(outbounds []subscribe.Outbound) ([]byte, error) {
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}
-	// CreateTemp opens 0600; keep the 0644 the fixed-name path produced.
-	if werr == nil {
-		werr = os.Chmod(tmp, 0o644)
-	}
+	// CreateTemp opens 0600 and that is the mode we want: the rendered file
+	// carries the controller secret and every node password. mihomo runs as
+	// root and reads it fine. Rename preserves the temp file's mode, so no
+	// chmod is needed — but an existing 0644 config.yaml from an older build
+	// is replaced by this rename, which is how the mode tightens on upgrade.
 	if werr != nil {
 		os.Remove(tmp)
 		return nil, fmt.Errorf("mihomo render: write tmp: %w", werr)

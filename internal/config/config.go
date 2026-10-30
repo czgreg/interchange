@@ -11,9 +11,14 @@
 package config
 
 import (
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -254,7 +259,98 @@ type DataPlaneConfig struct {
 
 type ClashAPIConfig struct {
 	ExternalController string `yaml:"external_controller"`
-	Secret             string `yaml:"secret"`
+	// SecretInline is an operator-supplied secret written directly in
+	// gateway.yaml. Optional; when empty the secret comes from SecretFile.
+	// Kept as the `secret` key so existing yamls keep working.
+	SecretInline string `yaml:"secret,omitempty"`
+	// SecretFile holds the controller secret when SecretInline is empty.
+	// ResolveSecret generates it on first start (0600) so a node never runs
+	// with an open controller again — 92 ran with `secret: ""` until
+	// 2026-10-30, which let anything on loopback drive mihomo.
+	SecretFile string `yaml:"secret_file,omitempty"`
+	// Secret is the effective secret every clash-api client uses (renderer,
+	// dataplane controller, asserter, scorer). Filled by ResolveSecret, never
+	// marshalled: configstore writes cfg back to gateway.yaml on every API
+	// edit, and a yaml-tagged field here would copy the file's secret into
+	// the yaml — and from there into redeploy's /tmp pull and every .bak.
+	Secret string `yaml:"-"`
+}
+
+// ResolveSecret fills Secret from SecretInline, else from SecretFile,
+// generating and persisting a random one when the file does not exist.
+//
+// Called from main.go after the --print-env early return, not from Load:
+// Load runs on fixtures and on operator laptops, where creating files under
+// /var/lib/leap is neither wanted nor possible.
+func (c *ClashAPIConfig) ResolveSecret() error {
+	if c.SecretInline != "" {
+		c.Secret = c.SecretInline
+		return nil
+	}
+	if c.SecretFile == "" {
+		return fmt.Errorf("clash_api: secret_file is empty")
+	}
+	b, err := os.ReadFile(c.SecretFile)
+	if err == nil {
+		s := strings.TrimSpace(string(b))
+		if s == "" {
+			return fmt.Errorf("clash_api: %s is empty — delete it to regenerate", c.SecretFile)
+		}
+		c.Secret = s
+		return nil
+	}
+	if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("clash_api: read %s: %w", c.SecretFile, err)
+	}
+	s, err := randomSecret()
+	if err != nil {
+		return err
+	}
+	if err := writeSecretFile(c.SecretFile, s); err != nil {
+		return fmt.Errorf("clash_api: write %s: %w", c.SecretFile, err)
+	}
+	c.Secret = s
+	return nil
+}
+
+// randomSecret returns 32 random bytes as base64url (43 chars, no padding).
+func randomSecret() (string, error) {
+	var b [32]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", fmt.Errorf("clash_api: generate secret: %w", err)
+	}
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+}
+
+// writeSecretFile persists s with 0600 via temp-file + rename. O_EXCL on
+// the temp name means two processes racing to generate cannot interleave
+// writes; the loser's rename simply replaces the winner's identical-shape
+// file, and both re-read on next start.
+func writeSecretFile(path, s string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, werr := f.WriteString(s + "\n")
+	if serr := f.Sync(); werr == nil {
+		werr = serr
+	}
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		os.Remove(tmp)
+		return werr
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 type TUNConfig struct {
@@ -885,6 +981,9 @@ func (c *DataPlaneConfig) ApplyDefaults() {
 	}
 	if c.ClashAPI.ExternalController == "" {
 		c.ClashAPI.ExternalController = "127.0.0.1:9090"
+	}
+	if c.ClashAPI.SecretFile == "" {
+		c.ClashAPI.SecretFile = "/var/lib/leap/clash-secret"
 	}
 
 	// TUN defaults — only used when TUN.Enabled is true.

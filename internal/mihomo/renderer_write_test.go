@@ -70,7 +70,8 @@ func TestWrite_ConcurrentWritersPublishCompleteRenders(t *testing.T) {
 	if len(left) != 0 {
 		t.Errorf("leftover temp files: %v", left)
 	}
-	if fi, err := os.Stat(r.Path()); err == nil && fi.Mode().Perm() != 0o644 {
-		t.Errorf("config mode = %v, want 0644", fi.Mode().Perm())
+	// 0600 since the controller secret rides in the rendered file.
+	if fi, err := os.Stat(r.Path()); err == nil && fi.Mode().Perm() != 0o600 {
+		t.Errorf("config mode = %v, want 0600", fi.Mode().Perm())
 	}
 }
