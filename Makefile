@@ -87,10 +87,11 @@ ui-mock:  ## 本地起控制台 + mock 数据，不需要节点  http://localhos
 	cd web && npm ci && npm run mock
 
 .PHONY: test
-test:  ## go vet + go test ./... + scripts/ python tests
+test:  ## go vet + go test ./... + scripts/ tests
 	go vet ./...
 	go test ./...
 	python3 -B scripts/test_leaptls.py
+	/bin/bash scripts/test_redeploy.sh
 
 .PHONY: stage
 stage:  ## 打全量部署 tarball (build/leap-stage.tgz)
