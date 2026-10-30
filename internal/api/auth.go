@@ -231,7 +231,7 @@ func (s *Server) handleTokenPost(w http.ResponseWriter, r *http.Request) {
 	default:
 		if !isLoopbackRequest(r) {
 			http.Error(w, "no token is set yet: the first token can only be set from the node itself — "+
-				"ssh -L 18080:127.0.0.1:18080 <node>, then open http://127.0.0.1:18080/ui/", http.StatusForbidden)
+				"ssh -L 18080:127.0.0.1:18080 <node>, then open https://127.0.0.1:18080/ui/", http.StatusForbidden)
 			return
 		}
 		bootstrap = true

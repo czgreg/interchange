@@ -90,19 +90,31 @@ sleep 6
 # had already succeeded.
 AUTHOPT=""
 [ -n "${LEAP_TOKEN:-}" ] && AUTHOPT="Authorization: Bearer $LEAP_TOKEN"
-for i in 1 2 3; do
-  if [ -n "$AUTHOPT" ]; then
-    RESP=$(curl -s --max-time 6 -H "$AUTHOPT" "http://$HOST:18080/api/proxies/active" 2>/dev/null || true)
-  else
-    RESP=$(curl -s --max-time 6 "http://$HOST:18080/api/proxies/active" 2>/dev/null || true)
+# The API is HTTPS on a self-signed cert. Its pin is read over SSH (the
+# authenticated channel) inside the retry loop: leap-gateway writes the
+# cert on start, so on a fresh node it may not exist on the first try.
+# curl -k skips the CA chain check; --pinnedpubkey is the check, enforced
+# in the handshake before the token is sent.
+PIN=""
+for i in 1 2 3 4; do
+  [ -n "$PIN" ] || PIN=$($SSH "sudo -n bash -c '/usr/local/bin/leap-gateway --config /etc/leap/gateway.yaml --print-tls-pin'" 2>/dev/null || true)
+  if [ -n "$PIN" ]; then
+    if [ -n "$AUTHOPT" ]; then
+      RESP=$(curl -s --max-time 6 -k --pinnedpubkey "$PIN" -H "$AUTHOPT" "https://$HOST:18080/api/proxies/active" 2>/dev/null || true)
+    else
+      RESP=$(curl -s --max-time 6 -k --pinnedpubkey "$PIN" "https://$HOST:18080/api/proxies/active" 2>/dev/null || true)
+    fi
+    [ -n "$RESP" ] && break
   fi
-  [ -n "$RESP" ] && break
   sleep 3
 done
-[ -n "$RESP" ] || fail "API on $HOST unreachable after install — check 'journalctl -u leap-gateway' on the node"
+[ -n "$PIN" ] || fail "no API cert pin from $HOST — check 'journalctl -u leap-gateway' for 'api tls'"
+[ -n "$RESP" ] || fail "API on $HOST unreachable over pinned HTTPS after install — check 'journalctl -u leap-gateway' on the node"
 
 VER=$(printf '%s' "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin)['leap']['gateway_version'])" 2>/dev/null || echo UNKNOWN)
 SVC=$(printf '%s' "$RESP" | python3 -c "import sys,json; print(json.load(sys.stdin)['leap']['services'])" 2>/dev/null || echo UNKNOWN)
 ok "$HOST is on gateway_version=$VER  services=$SVC"
+ok "API TLS pin: $PIN"
+log "  put it in local.mk as  LEAP_TLS_PIN = $PIN  (saves an SSH call per make status/health/nodes)"
 
 ok "redeploy-full done for $HOST. yaml backup on the node at /etc/leap/gateway.yaml.bak.<ts>"

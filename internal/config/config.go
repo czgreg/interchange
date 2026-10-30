@@ -167,6 +167,10 @@ type APIConfig struct {
 	// or empty → the API refuses every authenticated route with 503 rather
 	// than fall back to "no auth".
 	TokenFile string `yaml:"token_file,omitempty"`
+	// TLS: the API is HTTPS-only. leap-gateway generates a self-signed
+	// ECDSA P-256 key + cert into these paths on first start and reuses the
+	// key forever after, so the SPKI pin clients hold survives cert renewal.
+	TLS APITLSConfig `yaml:"tls,omitempty"`
 	// AllowFrom is a legacy/additive source-CIDR accept list rendered into
 	// nft.conf by install.sh (NOT enforced in Go; the process still binds
 	// Listen as given). The nft policy denies 10.8.0.0/16 and accepts other
@@ -178,6 +182,16 @@ type APIConfig struct {
 	// NEVER include the tun0 client_subnet here; those are untrusted
 	// end-user terminals.
 	AllowFrom []string `yaml:"allow_from,omitempty"`
+}
+
+type APITLSConfig struct {
+	// CertFile is managed by leap-gateway: regenerated (same key) when it
+	// is missing, unparsable, does not match KeyFile, or nears expiry.
+	CertFile string `yaml:"cert_file,omitempty"`
+	// KeyFile is generated once (0600) and never replaced automatically —
+	// replacing it changes the pin every script holds. Unreadable or
+	// corrupt → leap-gateway refuses to start.
+	KeyFile string `yaml:"key_file,omitempty"`
 }
 
 type SubscribeConfig struct {
@@ -331,14 +345,21 @@ func randomSecret() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
-// WriteSecretFile persists s with 0600 via a private temp file, fsync and
-// rename, so a reader never sees a half-written secret. Shared by the
+// WriteSecretFile persists s with 0600 via WriteFileAtomic. Shared by the
 // clash-api secret and the API bearer token.
+func WriteSecretFile(path, s string) error {
+	return WriteFileAtomic(path, []byte(s+"\n"), 0o600)
+}
+
+// WriteFileAtomic writes data to path via a private temp file, fsync and
+// rename, so a reader never sees a half-written file. The temp file is
+// created 0600 and only chmod'ed to mode after the data is on disk, so a
+// secret is never briefly world-readable.
 //
 // The temp name is unique per call (CreateTemp), not a fixed "<path>.tmp":
 // with a fixed name and O_EXCL, one crash between create and rename leaves
 // a stale .tmp behind that makes every later write fail.
-func WriteSecretFile(path, s string) error {
+func WriteFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -347,12 +368,15 @@ func WriteSecretFile(path, s string) error {
 		return err
 	}
 	tmp := f.Name()
-	_, werr := f.WriteString(s + "\n")
+	_, werr := f.Write(data)
 	if serr := f.Sync(); werr == nil {
 		werr = serr
 	}
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
+	}
+	if werr == nil && mode != 0o600 {
+		werr = os.Chmod(tmp, mode)
 	}
 	if werr != nil {
 		os.Remove(tmp)
@@ -919,6 +943,12 @@ func (c *Config) applyDefaults() {
 	}
 	if c.API.TokenFile == "" {
 		c.API.TokenFile = "/var/lib/leap/api-token"
+	}
+	if c.API.TLS.CertFile == "" {
+		c.API.TLS.CertFile = "/var/lib/leap/api-cert.pem"
+	}
+	if c.API.TLS.KeyFile == "" {
+		c.API.TLS.KeyFile = "/var/lib/leap/api-key.pem"
 	}
 	if c.Subscribe.HTTPTimeout == 0 {
 		c.Subscribe.HTTPTimeout = 30 * time.Second

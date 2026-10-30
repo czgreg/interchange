@@ -40,6 +40,7 @@ func main() {
 	renderOnce := flag.Bool("render-once", false, "render bootstrap mihomo config and exit (used by install.sh to avoid first-boot fail-restart)")
 	validate := flag.Bool("validate", false, "render config, run mihomo -t syntax check, validate constraints, then exit")
 	printEnv := flag.Bool("print-env", false, "print shell-sourceable env vars from gateway.yaml for use by iproute.sh / install.sh, then exit")
+	printTLSPin := flag.Bool("print-tls-pin", false, "print the API cert's SPKI pin (curl --pinnedpubkey form) and exit; reads the cert only, never creates one")
 	flag.Parse()
 
 	logger := slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo}))
@@ -69,6 +70,21 @@ func main() {
 		// nft.conf's input chain. Empty → loopback only (install.sh emits
 		// no saddr accept rule, so only the `iif lo` rule matches).
 		fmt.Printf("export LEAP_API_ALLOW_FROM=%q\n", strings.Join(cfg.API.AllowFrom, " "))
+		return
+	}
+
+	// --print-tls-pin: deploy scripts and the Makefile call this over SSH to
+	// learn the pin, because SSH is the one channel to the node that is
+	// already authenticated. Read-only on purpose: if it could generate, a
+	// call racing service start-up could write a second key and print a pin
+	// for a key the running server never loaded.
+	if *printTLSPin {
+		pin, err := api.ReadPin(cfg.API.TLS.CertFile)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "no API cert yet (leap-gateway creates it on start):", err)
+			os.Exit(1)
+		}
+		fmt.Println(pin)
 		return
 	}
 
@@ -252,7 +268,22 @@ func main() {
 		}
 	}
 
+	// API cert: created on first start, cert reissued with the same key as
+	// needed. Fatal on failure — the API is HTTPS-only. mihomo keeps serving
+	// traffic on its last config meanwhile; only the control plane is down.
+	apiTLS, err := api.EnsureCert(cfg.API.TLS)
+	if err != nil {
+		slog.Error("api tls", "err", err)
+		os.Exit(1)
+	}
+	if apiTLS.NewKey {
+		slog.Warn("api tls: generated a NEW key — every client's pin must be refreshed (make tls-pin)", "pin", apiTLS.Pin)
+	}
+	slog.Info("api tls", "pin", apiTLS.Pin, "cert_sha256", apiTLS.Fingerprint,
+		"not_after", apiTLS.Cert.Leaf.NotAfter.UTC().Format(time.RFC3339), "issued", apiTLS.Issued)
+
 	srv := api.NewServer(api.Deps{
+		TLS:        apiTLS,
 		Subscribe:  mgr,
 		Scheduler:  sched,
 		Renderer:   renderer,

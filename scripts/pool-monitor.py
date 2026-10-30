@@ -37,7 +37,13 @@ import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 
-DEFAULT_API = "http://127.0.0.1:18080"
+try:
+    import leaptls  # scripts/leaptls.py — copy it next to this script
+except ImportError:
+    sys.exit("pool-monitor.py needs leaptls.py in the same directory "
+             "(the API is HTTPS-only; leaptls pins its self-signed cert)")
+
+DEFAULT_API = "https://127.0.0.1:18080"
 DEFAULT_OUT = "/var/lib/leap/pool-monitor.jsonl"
 DEFAULT_STATE = "/var/lib/leap/pool-monitor-state.json"
 
@@ -54,13 +60,17 @@ def composite(node):
     return float(p95) + 2.0 * float(jitter) + 5000.0 * fail * fail
 
 
-def get_json(api, path, timeout=8):
-    req = urllib.request.Request(api.rstrip("/") + path)
+def get_json(api, path, timeout=8, pin=None):
+    headers = {}
     tok = os.environ.get("LEAP_TOKEN", "")
     if tok:
-        req.add_header("Authorization", "Bearer " + tok)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+        headers["Authorization"] = "Bearer " + tok
+    # Runs on the node, so with no --tls-pin / $LEAP_TLS_PIN the pin comes
+    # from the node's own cert file.
+    status, body = leaptls.request(api, path, leaptls.resolve_pin(pin), headers=headers, timeout=timeout)
+    if status != 200:
+        raise urllib.error.HTTPError(api + path, status, body[:200].decode("utf-8", "replace"), None, None)
+    return json.loads(body)
 
 
 def load_state(path):
@@ -96,6 +106,8 @@ def main():
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--state", default=DEFAULT_STATE)
     ap.add_argument("--print", action="store_true", dest="do_print")
+    ap.add_argument("--tls-pin", default=None,
+                    help="API cert pin sha256//... (default: $LEAP_TLS_PIN, else the node's cert file)")
     args = ap.parse_args()
 
     now = datetime.now(timezone.utc)
@@ -103,8 +115,11 @@ def main():
     now_ts = time.time()
 
     try:
-        status = get_json(args.api, "/api/status")
-        health = get_json(args.api, "/api/nodes/health")
+        status = get_json(args.api, "/api/status", pin=args.tls_pin)
+        health = get_json(args.api, "/api/nodes/health", pin=args.tls_pin)
+    except leaptls.PinError as e:
+        print("pool-monitor: %s" % e, file=sys.stderr)
+        return 1
     except (urllib.error.URLError, urllib.error.HTTPError, OSError) as e:
         print("pool-monitor: API unreachable: %s" % e, file=sys.stderr)
         return 1

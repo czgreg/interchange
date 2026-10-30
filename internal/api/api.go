@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -45,6 +47,10 @@ type Deps struct {
 	// tproxy_port 0), in which case /healthz reports liveness only and
 	// says so, rather than claiming a path it never checked.
 	Asserter *dataplane.Asserter
+	// TLS is the API's cert (EnsureCert). Required by ListenAndServe: the
+	// API is HTTPS-only and refuses to come up in cleartext. Handler-level
+	// tests leave it nil and drive s.srv.Handler directly.
+	TLS *TLSMaterial
 }
 
 // Renderer is the interface internal/mihomo.Renderer satisfies. Kept as
@@ -169,18 +175,41 @@ func NewServer(deps Deps) *Server {
 		Addr:              deps.Cfg.API.Listen,
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
+		ErrorLog:          log.New(httpErrorLog{}, "", 0),
+	}
+	if deps.TLS != nil {
+		s.srv.TLSConfig = tlsServerConfig(deps.TLS)
 	}
 	return s
 }
 
+// ListenAndServe binds api.listen and serves HTTPS until ctx is done.
 func (s *Server) ListenAndServe(ctx context.Context) error {
+	ln, err := net.Listen("tcp", s.srv.Addr)
+	if err != nil {
+		return err
+	}
+	return s.Serve(ctx, ln)
+}
+
+// Serve serves HTTPS on ln until ctx is done. There is no cleartext mode:
+// without a cert it refuses to start rather than fall back to HTTP. A
+// plain-HTTP request to the port gets Go's built-in 400 "Client sent an
+// HTTP request to an HTTPS server", which tells the caller what changed.
+func (s *Server) Serve(ctx context.Context, ln net.Listener) error {
+	if s.srv.TLSConfig == nil {
+		ln.Close()
+		return errors.New("api: no TLS certificate configured — refusing to serve the API over plain HTTP")
+	}
 	go func() {
 		<-ctx.Done()
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = s.srv.Shutdown(shutdownCtx)
 	}()
-	if err := s.srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	// Cert and key come from TLSConfig.Certificates; the file arguments
+	// stay empty.
+	if err := s.srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

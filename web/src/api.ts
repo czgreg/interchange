@@ -132,6 +132,18 @@ export const getWhitelistResolved = () => request<ResolvedWhitelist>('/api/white
 
 export const getTokenStatus = () => request<TokenStatus>('/api/auth/token');
 
+/** True when requests to the node go over cleartext HTTP (not via a loopback
+ *  tunnel) — i.e. the token would cross the network unencrypted. */
+export function plaintext(): boolean {
+  let u: URL;
+  try {
+    u = new URL(base || location.origin);
+  } catch {
+    return false;
+  }
+  return u.protocol === 'http:' && !viaLoopback();
+}
+
 /** True when this page talks to the node over its own loopback (SSH tunnel). */
 export function viaLoopback(): boolean {
   let host: string;

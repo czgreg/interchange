@@ -1,6 +1,17 @@
 # Interchange · 立交网关 API
 
-控制面 HTTP API。base URL：`http://<node-ip>:18080`（端口由 `api.listen` 控制）。
+控制面 HTTPS API。base URL：`https://<node-ip>:18080`（端口由 `api.listen` 控制）。不再提供明文 HTTP：对该端口发 `http://` 请求会得到 `400 Client sent an HTTP request to an HTTPS server`。
+
+### 证书与 pin
+
+证书是节点首次启动时自签的（ECDSA P-256，`/var/lib/leap/api-cert.pem`，私钥 `api-key.pem` 0600）。私钥生成后不再更换，证书到期前会用同一私钥自动续签，所以 **pin 是稳定的**。
+
+- **脚本 / curl**：固定公钥 pin，不跳过校验。pin 经 SSH 读取：`make tls-pin`（或节点上 `leap-gateway --print-tls-pin`），写进 `local.mk` 的 `LEAP_TLS_PIN`。
+  ```bash
+  curl -k --pinnedpubkey "$LEAP_TLS_PIN" -H "Authorization: Bearer $LEAP_TOKEN" https://<node-ip>:18080/api/status
+  ```
+  `-k` 只是跳过 CA 链校验；`--pinnedpubkey` 在握手阶段、发送任何请求（含 token）之前校验对端公钥，不匹配直接断开。下文示例为简洁省略了这两个参数。
+- **浏览器**：首次打开会提示证书不受信任。核对证书 SHA-256 指纹（节点 `journalctl -u leap-gateway | grep "api tls"` 里的 `cert_sha256`）后再接受。
 
 ---
 
@@ -30,7 +41,7 @@ token 比较是常量时间的（比较 sha256 摘要），轮换后下一个请
 
 ```bash
 ssh -L 18080:127.0.0.1:18080 <user>@<node>
-# 然后打开 http://127.0.0.1:18080/ui/
+# 然后打开 https://127.0.0.1:18080/ui/
 ```
 
 **轮换**需要带当前 token，从任意可达地址都可以；但直连 `http://<node-ip>` 时新 token 会明文过网，仍建议走上面的隧道。
@@ -156,7 +167,7 @@ token 状态。永远不返回 token 本身。
 ```bash
 NEW=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')
 curl -X POST -H "Authorization: Bearer $OLD" -H 'Content-Type: application/json' \
-  -d "{\"token\":\"$NEW\"}" http://127.0.0.1:18080/api/auth/token
+  -d "{\"token\":\"$NEW\"}" https://127.0.0.1:18080/api/auth/token
 ```
 
 ---
@@ -446,10 +457,10 @@ override 不 sticky：NodeScorer 只管 us-pool 成员，不回写 selector 指�
 
 ```bash
 # 追加一条 domain_suffix
-curl -s http://127.0.0.1:18080/api/whitelist \
+curl -s https://127.0.0.1:18080/api/whitelist \
   | jq '.domain_suffix += ["new-tool.com"]' \
   | curl -s -X PUT -H 'Content-Type: application/json' \
-      http://127.0.0.1:18080/api/whitelist -d @-
+      https://127.0.0.1:18080/api/whitelist -d @-
 ```
 
 ## GET /api/whitelist/resolved
@@ -499,7 +510,7 @@ curl -s http://127.0.0.1:18080/api/whitelist \
 
 ```bash
 curl -H "Authorization: Bearer ..." \
-  "http://<node-ip>:18080/api/pool/terminal?ip=10.8.13.42"
+  "https://<node-ip>:18080/api/pool/terminal?ip=10.8.13.42"
 ```
 
 ```json
@@ -574,7 +585,7 @@ curl -H "Authorization: Bearer ..." \
 
 ```bash
 curl -H "Authorization: Bearer ..." \
-  "http://localhost:18080/api/pool/transitions?limit=20"
+  "https://localhost:18080/api/pool/transitions?limit=20"
 ```
 
 ```json
@@ -625,7 +636,7 @@ curl -H "Authorization: Bearer ..." \
 ```bash
 curl -X POST -H "Authorization: Bearer ..." -H "Content-Type: application/json" \
   -d '{"steps": 1, "quarantine_seconds": 3600}' \
-  http://localhost:18080/api/pool/rollback
+  https://localhost:18080/api/pool/rollback
 ```
 
 请求体（全部可选）：
@@ -695,7 +706,7 @@ curl -X POST -H "Authorization: Bearer ..." -H "Content-Type: application/json" 
     "secret": "your-signing-secret",
     "signature_required": true
   }' \
-  http://localhost:18080/api/notifications/lark
+  https://localhost:18080/api/notifications/lark
 ```
 
 字段：
@@ -723,7 +734,7 @@ curl -X POST -H "Authorization: Bearer ..." -H "Content-Type: application/json" 
 
 ```bash
 curl -X DELETE -H "Authorization: Bearer ..." \
-  http://localhost:18080/api/notifications/lark
+  https://localhost:18080/api/notifications/lark
 ```
 
 返回：post-deletion 的 `Status` body，可见 `webhook_configured: false`。
@@ -736,7 +747,7 @@ curl -X DELETE -H "Authorization: Bearer ..." \
 
 ```bash
 curl -X POST -H "Authorization: Bearer ..." \
-  http://localhost:18080/api/notifications/test
+  https://localhost:18080/api/notifications/test
 ```
 
 成功：
@@ -759,7 +770,7 @@ curl -X POST -H "Authorization: Bearer ..." \
 
 ```bash
 curl -H "Authorization: Bearer ..." \
-  "http://localhost:18080/api/notifications/recent?limit=20"
+  "https://localhost:18080/api/notifications/recent?limit=20"
 ```
 
 ```json
@@ -817,7 +828,7 @@ curl -H "Authorization: Bearer ..." \
 ## 常用速查
 
 ```bash
-BASE=http://<node-ip>:18080
+BASE=https://<node-ip>:18080
 
 # 状态
 curl -s $BASE/api/status | jq .

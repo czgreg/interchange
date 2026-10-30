@@ -6,3 +6,10 @@
 #   cp local.mk.example local.mk
 #   $EDITOR local.mk
 LEAP_NODE ?= <user>@<host>
+
+# Control-plane API (HTTPS, self-signed). Both optional:
+#   LEAP_TOKEN    — bearer token, once one is set on the node (UI → API Token)
+#   LEAP_TLS_PIN  — the cert key's pin; `make tls-pin` prints it. Without it
+#                   every make status/health/nodes reads it over SSH first.
+# LEAP_TOKEN   = 
+# LEAP_TLS_PIN = sha256//...

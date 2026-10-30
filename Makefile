@@ -28,7 +28,18 @@ NODE        ?= $(LEAP_NODE)
 NODE_92     := $(NODE)
 NODE_USER   := $(word 1,$(subst @, ,$(NODE)))
 NODE_HOST   := $(word 2,$(subst @, ,$(NODE)))
-LEAP_API    ?= http://$(NODE_HOST):18080
+LEAP_API    ?= https://$(NODE_HOST):18080
+# The API is HTTPS on a self-signed cert, so curl checks the key's pin
+# instead of a CA chain (-k skips the chain check; --pinnedpubkey is the
+# check, enforced before any request is sent). The pin is read over SSH —
+# the one authenticated channel to the node — unless local.mk sets it:
+#   LEAP_TLS_PIN = sha256//...     (get it with `make tls-pin`)
+# Setting it saves one SSH round trip per command. Recursive `=`, so the
+# SSH call only runs for targets that actually use it.
+LEAP_TLS_PIN ?= $(shell $(SSH) "sudo -n bash -c '/usr/local/bin/leap-gateway --config /etc/leap/gateway.yaml --print-tls-pin'" 2>/dev/null)
+# An empty pin must fail the handshake, not disable pinning: substitute a
+# pin no key can match.
+LEAP_CURL    = curl -s --max-time 5 -k --pinnedpubkey "$(or $(LEAP_TLS_PIN),sha256//no-pin-available)"
 # Bearer token for the control-plane API (api.token in gateway.yaml).
 # Empty → no Authorization header, which is correct only when the node
 # also leaves api.token empty. Export LEAP_TOKEN in your shell or pass
@@ -76,9 +87,10 @@ ui-mock:  ## 本地起控制台 + mock 数据，不需要节点  http://localhos
 	cd web && npm ci && npm run mock
 
 .PHONY: test
-test:  ## go vet + go test ./...
+test:  ## go vet + go test ./... + scripts/ python tests
 	go vet ./...
 	go test ./...
+	python3 -B scripts/test_leaptls.py
 
 .PHONY: stage
 stage:  ## 打全量部署 tarball (build/leap-stage.tgz)
@@ -127,15 +139,19 @@ deploy-full-LOCAL-YAML: stage  ## ⚠️ 全量重装，使用本地 ./gateway.y
 
 .PHONY: status
 status:  ## GET /api/status
-	@curl -s --max-time 5 $(LEAP_AUTH) $(LEAP_API)/api/status | python3 -m json.tool
+	@$(LEAP_CURL) $(LEAP_AUTH) $(LEAP_API)/api/status | python3 -m json.tool
 
 .PHONY: health
 health:  ## GET /api/proxies/active
-	@curl -s --max-time 5 $(LEAP_AUTH) $(LEAP_API)/api/proxies/active | python3 -m json.tool
+	@$(LEAP_CURL) $(LEAP_AUTH) $(LEAP_API)/api/proxies/active | python3 -m json.tool
 
 .PHONY: nodes
 nodes:  ## GET /api/nodes/health (probe + passive stats)
-	@curl -s --max-time 5 $(LEAP_AUTH) $(LEAP_API)/api/nodes/health | python3 -m json.tool
+	@$(LEAP_CURL) $(LEAP_AUTH) $(LEAP_API)/api/nodes/health | python3 -m json.tool
+
+.PHONY: tls-pin
+tls-pin:  ## 打印节点 API 证书的 SPKI pin（经 SSH 读取）；写进 local.mk 的 LEAP_TLS_PIN
+	@$(SSH) "sudo -n bash -c '/usr/local/bin/leap-gateway --config /etc/leap/gateway.yaml --print-tls-pin'"
 
 .PHONY: logs
 logs:  ## tail leap-gateway 日志

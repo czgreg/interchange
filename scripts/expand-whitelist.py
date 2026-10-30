@@ -13,11 +13,14 @@ expand-whitelist.py — 把 leap-gateway 的白名单展开成域名后缀列表
 
 用法：
   scripts/expand-whitelist.py                          # 默认从 PoC API 拉白名单
-  scripts/expand-whitelist.py --api 192.0.2.10:18080
+  LEAP_TLS_PIN=$(make -s tls-pin) scripts/expand-whitelist.py --api 192.0.2.10:18080
   scripts/expand-whitelist.py --geosites google,openai --domain-suffix claude.ai
 
 退出码 != 0 时打印错误到 stderr。
 """
+
+# Lets the `dict | None` hints below parse on Python 3.9 (macOS's python3).
+from __future__ import annotations
 
 import argparse
 import json
@@ -26,6 +29,8 @@ import sys
 import urllib.request
 from urllib.error import HTTPError, URLError
 
+import leaptls  # scripts/leaptls.py — pinned HTTPS to the leap-gateway API
+
 V2FLY_BASES = [
     # jsdelivr CDN — reachable from mainland China (the operator workstation
     # may not have a working proxy when running this script).
@@ -33,7 +38,7 @@ V2FLY_BASES = [
     # raw.githubusercontent fallback for non-CN runs / when jsdelivr stale.
     "https://raw.githubusercontent.com/v2fly/domain-list-community/master/data/",
 ]
-DEFAULT_API = os.environ.get("LEAP_API", "127.0.0.1:18080")
+DEFAULT_API = os.environ.get("LEAP_API", "https://127.0.0.1:18080")
 
 
 def fetch_v2fly(name: str) -> str:
@@ -104,15 +109,19 @@ def parse_geosite(name: str, seen: set, out: set) -> None:
             out.add(domain.lower())
 
 
-def fetch_whitelist_api(api_addr: str) -> dict:
-    # LEAP_TOKEN, when set, authenticates against api.token in gateway.yaml.
-    # Unset → no header, correct for nodes that leave api.token empty.
-    url = f"http://{api_addr}/api/whitelist"
+def fetch_whitelist_api(api_addr: str, tls_pin: str = "") -> dict:
+    # LEAP_TOKEN, when set, authenticates against the API token.
+    # Unset → no header, correct for nodes that have no token yet.
+    # The API is HTTPS on a self-signed cert: the pin is verified before the
+    # request (and the token) is sent — see scripts/leaptls.py.
     headers = {}
     token = os.environ.get("LEAP_TOKEN", "")
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    body = fetch_url(url, headers=headers)
+    pin = leaptls.resolve_pin(tls_pin)
+    status, body = leaptls.request(api_addr, "/api/whitelist", pin, headers=headers)
+    if status != 200:
+        raise RuntimeError(f"GET {api_addr}/api/whitelist: HTTP {status}: {body[:200]!r}")
     return json.loads(body)
 
 
@@ -120,6 +129,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--api", default=DEFAULT_API,
                     help=f"leap-gateway API addr (default: {DEFAULT_API})")
+    ap.add_argument("--tls-pin", default="",
+                    help="API cert pin, sha256//... (default: $LEAP_TLS_PIN; get it with `make tls-pin`)")
     ap.add_argument("--geosites",
                     help="override: comma-separated geosite tags, e.g. google,openai")
     ap.add_argument("--domain-suffix",
@@ -135,7 +146,7 @@ def main() -> int:
         suffix = [s.strip() for s in (args.domain_suffix or "").split(",") if s.strip()]
     else:
         try:
-            wl = fetch_whitelist_api(args.api)
+            wl = fetch_whitelist_api(args.api, args.tls_pin)
         except Exception as e:
             print(f"error: cannot read whitelist from {args.api}: {e}", file=sys.stderr)
             return 1

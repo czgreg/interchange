@@ -205,7 +205,7 @@ make deploy-fast NODE=<user>@<node-ip>
 curl -X POST -H "Content-Type: application/json" \
   -d '{"webhook_url":"https://open.feishu.cn/open-apis/bot/v2/hook/xxx",
        "secret":"<bot-secret>","signature_required":true}' \
-  http://<node-ip>:18080/api/notifications/lark
+  https://<node-ip>:18080/api/notifications/lark
 ```
 
 ## Web 控制台
@@ -213,7 +213,7 @@ curl -X POST -H "Content-Type: application/json" \
 控制面自带一个网页控制台，部署后直接访问：
 
 ```
-http://<node-ip>:18080/ui/
+https://<node-ip>:18080/ui/
 ```
 
 <img src="assets/screenshots/overview.png" alt="控制台总览" width="100%">
@@ -272,7 +272,7 @@ http://<node-ip>:18080/ui/
 ```bash
 # api.listen 保持默认（仅本机）时，用端口转发访问
 ssh -L 18080:127.0.0.1:18080 <user>@<node-ip>
-# 然后浏览器打开 http://127.0.0.1:18080/ui/
+# 然后浏览器打开 https://127.0.0.1:18080/ui/
 ```
 
 > 订阅的增删改与“立即拉取”都会重载 mihomo（约 3–5 秒中断），拉取本身可能
@@ -291,8 +291,8 @@ ssh -L 18080:127.0.0.1:18080 <user>@<node-ip>
 cd web && npm ci
 
 npm run mock       # 虚构节点的 mock 数据，不需要任何后端 → http://localhost:5173/
-npm run dev        # 代理到真实节点，默认 LEAP_API=http://127.0.0.1:18080（配合上面的 ssh -L）
-LEAP_API=http://<node-ip>:18080 npm run dev
+npm run dev        # 代理到真实节点，默认 LEAP_API=https://127.0.0.1:18080（配合上面的 ssh -L）
+LEAP_API=https://<node-ip>:18080 npm run dev
 
 make ui            # 类型检查 + 构建，产物写入 internal/api/ui/
 npm run preview    # 用生产 CSP + mock 数据伺服构建产物，最后一道检查

@@ -136,18 +136,18 @@ export default function TokenModal({ visible, onClose }: Props) {
         />
       )}
 
-      {!api.viaLoopback() && (
+      {api.plaintext() && (
         <Alert
           className="mt"
           type="warning"
-          content="当前通过明文 HTTP 直连节点，新 token 会明文经过网络。建议先 ssh -L 18080:127.0.0.1:18080 <节点>，再从 http://127.0.0.1:18080/ui/ 操作。"
+          content="当前通过明文 HTTP 连接节点，新 token 会明文经过网络。节点 API 已是 HTTPS，请改用 https:// 地址，或先 ssh -L 18080:127.0.0.1:18080 <节点> 再从 https://127.0.0.1:18080/ui/ 操作。"
         />
       )}
       {bootstrapBlocked && (
         <Alert
           className="mt"
           type="error"
-          content="节点还没有 token。首次设置只接受来自节点本机的请求：请先 ssh -L 18080:127.0.0.1:18080 <节点>，再从 http://127.0.0.1:18080/ui/ 打开本页设置。"
+          content="节点还没有 token。首次设置只接受来自节点本机的请求：请先 ssh -L 18080:127.0.0.1:18080 <节点>，再从 https://127.0.0.1:18080/ui/ 打开本页设置。"
         />
       )}
 

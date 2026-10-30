@@ -137,11 +137,20 @@ for HOST in "${HOSTS[@]}"; do
   # 2026-09-09 deploying 557ba03 to 92.
   AUTHOPT=""
   [ -n "${LEAP_TOKEN:-}" ] && AUTHOPT="Authorization: Bearer $LEAP_TOKEN"
+  # HTTPS with the cert's pin read over SSH; see scripts/redeploy-full.sh.
+  # Retried because the new binary may still be writing its cert.
+  PIN=""
+  for _try in 1 2 3; do
+    PIN=$($SSH "sudo -n bash -c '/usr/local/bin/leap-gateway --config /etc/leap/gateway.yaml --print-tls-pin'" 2>/dev/null || true)
+    [ -n "$PIN" ] && break
+    sleep 2
+  done
+  [ -n "$PIN" ] || fail "$HOST: no API cert pin — check 'journalctl -u leap-gateway' for 'api tls'"
   if [ -n "$AUTHOPT" ]; then
-    DEPLOYED_VER=$(curl -s -m6 -H "$AUTHOPT" "http://$HOST:18080/api/proxies/active" \
+    DEPLOYED_VER=$(curl -s -m6 -k --pinnedpubkey "$PIN" -H "$AUTHOPT" "https://$HOST:18080/api/proxies/active" \
       | python3 -c "import sys,json;print(json.load(sys.stdin)['leap']['gateway_version'])" 2>/dev/null || echo "API_UNREACHABLE")
   else
-    DEPLOYED_VER=$(curl -s -m6 "http://$HOST:18080/api/proxies/active" \
+    DEPLOYED_VER=$(curl -s -m6 -k --pinnedpubkey "$PIN" "https://$HOST:18080/api/proxies/active" \
       | python3 -c "import sys,json;print(json.load(sys.stdin)['leap']['gateway_version'])" 2>/dev/null || echo "API_UNREACHABLE")
   fi
   if [ "$DEPLOYED_VER" = "API_UNREACHABLE" ]; then

@@ -225,7 +225,7 @@ Configure Lark alerts (optional; the secret never lands in yaml):
 curl -X POST -H "Content-Type: application/json" \
   -d '{"webhook_url":"https://open.feishu.cn/open-apis/bot/v2/hook/xxx",
        "secret":"<bot-secret>","signature_required":true}' \
-  http://<node-ip>:18080/api/notifications/lark
+  https://<node-ip>:18080/api/notifications/lark
 ```
 
 ## Web console
@@ -233,7 +233,7 @@ curl -X POST -H "Content-Type: application/json" \
 The control plane serves a web console:
 
 ```
-http://<node-ip>:18080/ui/
+https://<node-ip>:18080/ui/
 ```
 
 <img src="assets/screenshots/overview.png" alt="Console overview" width="100%">
@@ -299,7 +299,7 @@ Other details:
 ```bash
 # With api.listen left at its loopback default, forward the port:
 ssh -L 18080:127.0.0.1:18080 <user>@<node-ip>
-# then open http://127.0.0.1:18080/ui/
+# then open https://127.0.0.1:18080/ui/
 ```
 
 > Subscription writes and "fetch now" both reload mihomo (~3–5s
@@ -320,8 +320,8 @@ one binary" and `go build`, CI and `stage.sh` need no Node.
 cd web && npm ci
 
 npm run mock       # fictional node, no backend needed → http://localhost:5173/
-npm run dev        # proxy to a real node; LEAP_API defaults to http://127.0.0.1:18080 (pair with ssh -L above)
-LEAP_API=http://<node-ip>:18080 npm run dev
+npm run dev        # proxy to a real node; LEAP_API defaults to https://127.0.0.1:18080 (pair with ssh -L above)
+LEAP_API=https://<node-ip>:18080 npm run dev
 
 make ui            # typecheck + build into internal/api/ui/
 npm run preview    # serve the build with the production CSP + mock data, as a last check
