@@ -26,6 +26,7 @@ import type {
   Status,
   Subscription,
   TerminalAssignment,
+  TokenStatus,
   Transitions,
   Whitelist,
 } from './types';
@@ -128,3 +129,87 @@ export const putWhitelist = (wl: Whitelist) =>
 export const getRuleSets = () => request<RuleSets>('/api/rule-sets');
 
 export const getWhitelistResolved = () => request<ResolvedWhitelist>('/api/whitelist/resolved');
+
+export const getTokenStatus = () => request<TokenStatus>('/api/auth/token');
+
+/** True when this page talks to the node over its own loopback (SSH tunnel). */
+export function viaLoopback(): boolean {
+  let host: string;
+  try {
+    host = new URL(base || location.origin).hostname;
+  } catch {
+    return false;
+  }
+  return host === 'localhost' || host === '127.0.0.1' || host === '[::1]' || host === '::1';
+}
+
+/** 32 random bytes as base64url (43 chars) — the alphabet the server accepts.
+ *  getRandomValues works over plain http too; randomUUID does not. */
+export function generateToken(): string {
+  const b = new Uint8Array(32);
+  crypto.getRandomValues(b);
+  let s = '';
+  b.forEach((x) => (s += String.fromCharCode(x)));
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+/** Status probe with an explicit token, bypassing the module's current one. */
+async function probeWith(tok: string): Promise<boolean> {
+  try {
+    const res = await fetch(base + '/api/auth/token', {
+      headers: tok ? { Authorization: 'Bearer ' + tok } : {},
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+export type RotateOutcome =
+  | { ok: true; status: TokenStatus }
+  | { ok: false; message: string; stillOld: boolean };
+
+/** Set or rotate the API token, then switch this tab over to it.
+ *
+ *  The old token stops working the moment the server accepts the new one,
+ *  so a lost response must not be retried blindly: if the POST dies on the
+ *  network, probe the new token first (it may already be live), then the
+ *  old one, and report which is in effect. */
+export async function rotateToken(next: string): Promise<RotateOutcome> {
+  const old = token;
+  let res: Response;
+  try {
+    res = await fetch(base + '/api/auth/token', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(old ? { Authorization: 'Bearer ' + old } : {}),
+      },
+      body: JSON.stringify({ token: next }),
+    });
+  } catch {
+    if (await probeWith(next)) {
+      token = next;
+      const status = await getTokenStatus().catch(() => ({ configured: true, source: 'file' }) as TokenStatus);
+      return { ok: true, status };
+    }
+    const stillOld = await probeWith(old);
+    return {
+      ok: false,
+      stillOld,
+      message: stillOld
+        ? '请求没有送达或没有返回。新 token 未生效，旧 token 仍然有效。'
+        : '请求没有送达或没有返回，新旧 token 都探测失败。节点可能暂时不可达，稍后用新 token 登录试试；仍不行请 SSH 上节点查看 /var/lib/leap/api-token。',
+    };
+  }
+  const text = await res.text();
+  if (!res.ok) {
+    return { ok: false, stillOld: true, message: `${res.status} ${text.split('\n')[0].trim() || res.statusText}` };
+  }
+  token = next;
+  // Verify the switch end to end with the token this tab now holds.
+  if (!(await probeWith(next))) {
+    return { ok: false, stillOld: false, message: '服务端已接受新 token，但用它验证失败。请用新 token 重新登录。' };
+  }
+  return { ok: true, status: JSON.parse(text) as TokenStatus };
+}

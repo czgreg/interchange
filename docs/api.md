@@ -6,13 +6,36 @@
 
 ## 认证
 
-`gateway.yaml` 配置 `api.token` 后，除 `/healthz` 外所有端点需要：
+设置了 token 后，除 `/healthz` 和 `/ui/` 外所有端点需要：
 
 ```
 Authorization: Bearer <token>
 ```
 
-token 为空时不鉴权。
+token 从哪来，按优先级：
+
+1. `api.token_file`（默认 `/var/lib/leap/api-token`，0600）。存在即生效。
+2. `gateway.yaml` 里的 `api.token`（旧写法）。第一次通过 API 轮换后会被清空、迁到上面的文件。
+3. 都没有：**不鉴权**（兼容旧节点）。启动日志会打 warn。
+
+`token_file` 存在但读不出来或为空时，所有需要鉴权的端点返回 **503**，不会退回到"不鉴权"。到节点上修好或删掉该文件后重启 leap-gateway。
+
+token 比较是常量时间的（比较 sha256 摘要），轮换后下一个请求起旧 token 即失效，无需重启。
+
+### 设置 / 轮换 token
+
+推荐在 Web 控制台右上角「API Token」里操作：浏览器本地生成 32 字节随机 token，人工保存并输入末 4 位确认后才发送。
+
+**首次设置**（节点当前没有 token）只接受来自节点本机的请求，防止内网里第一个调用者抢先设置、把运维锁在外面：
+
+```bash
+ssh -L 18080:127.0.0.1:18080 <user>@<node>
+# 然后打开 http://127.0.0.1:18080/ui/
+```
+
+**轮换**需要带当前 token，从任意可达地址都可以；但直连 `http://<node-ip>` 时新 token 会明文过网，仍建议走上面的隧道。
+
+**找回**：SSH 上节点 `sudo cat /var/lib/leap/api-token`。
 
 ---
 
@@ -22,6 +45,8 @@ token 为空时不鉴权。
 |---|---|---|---|
 | GET | `/healthz` | 可达性探测 | 无 |
 | GET | `/ui/` | Web 控制台（静态页面） | 无 |
+| GET | `/api/auth/token` | token 状态（来源 / 指纹 / 轮换时间） | ✓ |
+| POST | `/api/auth/token` | 设置或轮换 token | 见下文 |
 | GET | `/api/status` | 节点总体状态 + 容量 | ✓ |
 | GET | `/api/nodes` | 全量节点列表 | ✓ |
 | GET | `/api/nodes/health` | NodeScorer 评分 + probe + passive stats | ✓ |
@@ -81,6 +106,58 @@ token 为空时不鉴权。
   `token=dead***beef` 写进生产）。UI 编辑时清空 URL 输入框，并在提交前拦
   含 `***` 的值。
 - 订阅增删改与 `POST /api/subscribe/refresh` 会重载 mihomo（约 3–5s 中断）。
+
+---
+
+## GET /api/auth/token
+
+token 状态。永远不返回 token 本身。
+
+```json
+{
+  "configured": true,
+  "source": "file",
+  "rotated_at": "2026-10-30T10:37:17Z",
+  "fingerprint": "efa72b27"
+}
+```
+
+- `source`：`file` | `yaml` | `none`
+- `fingerprint`：sha256(token) 前 8 位十六进制，用来核对"现在生效的是不是我保存的那个"
+
+---
+
+## POST /api/auth/token
+
+设置或轮换 token。**不走通用鉴权**，规则单独定义：
+
+| 当前状态 | 要求 | 否则 |
+|---|---|---|
+| `token_file` 不可用 | — | 503 |
+| 已有 token | 带当前 token | 401 |
+| 没有 token | 请求来自本机回环，且 `Host` 是 `localhost` / `127.0.0.1` / `[::1]` | 403 |
+
+`Host` 也要是回环名，是为了防 DNS rebinding：运维开着隧道时，某个网页把自己的域名解析到 127.0.0.1 再经运维的浏览器发请求，连接确实来自本机，但 `Host` 是对方的域名。
+
+请求：
+
+```json
+{"token": "<32-256 位 A-Z a-z 0-9 - _>"}
+```
+
+必须带 `Content-Type: application/json`（否则 415），这样跨源页面无法以 CORS 简单请求的形式发出它。新 token 与当前相同返回 400。
+
+成功返回同 `GET /api/auth/token` 的结构；若旧的 yaml 内联 token 没能清掉，会多一个 `warning` 字段（新 token 已经生效）。
+
+写文件失败返回 500，**当前 token 不变**。
+
+每次成功设置都会发一条 urgent 级通知 `api_token_rotated`（不去重、不限流），内容含来源地址和新指纹，不含 token。
+
+```bash
+NEW=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')
+curl -X POST -H "Authorization: Bearer $OLD" -H 'Content-Type: application/json' \
+  -d "{\"token\":\"$NEW\"}" http://127.0.0.1:18080/api/auth/token
+```
 
 ---
 

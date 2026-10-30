@@ -62,7 +62,7 @@ export default function Login({ onConnected, initialError, dark, onToggleTheme }
       <div className="login-card">
         <h2>连接到节点</h2>
         <p className="login-hint">
-          若 <code>api.token</code> 为空可留空。token 只保存在当前标签页内存里，不写入任何浏览器存储，刷新页面需要重新输入。
+          节点尚未设置 token 时可留空，登录后在右上角「API Token」里生成。token 只保存在当前标签页内存里，不写入任何浏览器存储，刷新页面需要重新输入。
         </p>
         <Form
           form={form}

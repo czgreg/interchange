@@ -14,7 +14,16 @@ api:
   # "0.0.0.0:18080"；节点防火墙默认允许非 10.8.0.0/16 来源访问，
   # 并固定拒绝 Fei连终端网段。生产环境仍应配置 token。
   listen: "127.0.0.1:18080"
-  # token: "change-me"  # uncomment to require Authorization: Bearer <token>
+  # token 推荐在 Web 控制台右上角「API Token」里生成并生效，它会写进
+  # token_file（0600）并立即替换内存中的 token，无需重启。首次设置只接受
+  # 节点本机请求：ssh -L 18080:127.0.0.1:18080 <node> 后打开
+  # http://127.0.0.1:18080/ui/ 。token_file 存在但不可读 / 为空时 API 返回
+  # 503，不会退回不鉴权。
+  # token_file: "/var/lib/leap/api-token"
+  #
+  # 旧写法：token 直接写在这里。仍然有效（token_file 不存在时使用），但会随
+  # yaml 被 redeploy 拉回本地、留在 .bak 里；第一次轮换后会被自动清空。
+  # token: "change-me"
   #
   # allow_from：兼容旧配置的 nft 源 CIDR 放行项（不在 Go 层生效，进程仍按
   # listen 绑定）。当前默认策略已经允许非 10.8.0.0/16 来源，故该列表通常

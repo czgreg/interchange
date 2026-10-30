@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/leap-gateway/leap-gateway/internal/config"
@@ -89,12 +90,34 @@ type Server struct {
 	// concurrent refresh became reachable at all.
 	refreshMu  sync.Mutex
 	refreshing bool
+
+	// authState is the live bearer-token state, read on every request by
+	// s.auth and swapped whole by POST /api/auth/token (auth.go).
+	authState atomic.Pointer[tokenState]
+	// tokenMu serializes token writes so two concurrent rotations cannot
+	// each pass the "current token" check and race on the file.
+	tokenMu sync.Mutex
 }
 
 func NewServer(deps Deps) *Server {
 	mux := http.NewServeMux()
 	s := &Server{deps: deps, egress: newEgressCache()}
+	st := loadTokenState(deps.Cfg.API)
+	s.authState.Store(st)
+	switch {
+	case st.broken != "":
+		slog.Error("api: token file unusable — every authenticated route will answer 503", "err", st.broken)
+	case !st.configured():
+		slog.Warn("api: no token configured — API is unauthenticated; set one from the UI over an SSH tunnel")
+	default:
+		slog.Info("api: token loaded", "source", st.source, "fingerprint", st.fingerprint())
+	}
 	mux.HandleFunc("GET /healthz", s.handleHealth)
+
+	// Token status / rotation. POST is deliberately not behind s.auth:
+	// it enforces its own rules (see handleTokenPost).
+	mux.HandleFunc("GET /api/auth/token", s.auth(s.handleTokenGet))
+	mux.HandleFunc("POST /api/auth/token", s.handleTokenPost)
 	mux.HandleFunc("GET /api/status", s.auth(s.handleStatus))
 	mux.HandleFunc("GET /api/nodes", s.auth(s.handleNodes))
 	mux.HandleFunc("POST /api/subscribe/refresh", s.auth(s.handleRefresh))
@@ -161,20 +184,6 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
 		return err
 	}
 	return nil
-}
-
-func (s *Server) auth(h http.HandlerFunc) http.HandlerFunc {
-	tok := s.deps.Cfg.API.Token
-	if tok == "" {
-		return h
-	}
-	return func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Authorization") != "Bearer "+tok {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		h(w, r)
-	}
 }
 
 // handleHealth reports whether the TPROXY data path actually works.

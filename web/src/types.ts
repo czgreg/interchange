@@ -193,6 +193,15 @@ export interface RefreshInterval {
   seconds: number;
 }
 
+/** GET/POST /api/auth/token — never carries the token itself. */
+export interface TokenStatus {
+  configured: boolean;
+  source: 'file' | 'yaml' | 'none';
+  rotated_at?: string;
+  fingerprint?: string; // first 8 hex of sha256(token)
+  warning?: string; // rotation succeeded but something needs attention
+}
+
 /** data_plane.route.whitelist — what crosses the border via the airport. */
 export interface Whitelist {
   mode: 'whitelist' | 'overseas' | string;

@@ -43,8 +43,8 @@ func TestResolveSecret_GeneratesOnceThenReuses(t *testing.T) {
 	if mode := st.Mode().Perm(); mode != 0o600 {
 		t.Fatalf("want 0600, got %o", mode)
 	}
-	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
-		t.Fatalf("temp file left behind")
+	if left, _ := filepath.Glob(path + ".*.tmp"); len(left) != 0 {
+		t.Fatalf("temp file left behind: %v", left)
 	}
 
 	// Second start: same file, same secret — a regenerated secret would

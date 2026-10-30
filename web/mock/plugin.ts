@@ -2,6 +2,7 @@
 // `vite --mode mock` (dev) and `vite preview --mode mock` (built bundle).
 // Subscription writes mutate in-memory state and sleep like a real refresh,
 // so loading states and confirm flows can be exercised without a node.
+import { createHash } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Connect, Plugin } from 'vite';
 import * as data from './data';
@@ -38,6 +39,19 @@ function handler(): Connect.NextHandleFunction {
   let interval = 0;
   let refreshing = false;
   let wl = data.whitelist();
+  // Mirrors internal/api/auth.go closely enough to exercise the UI: once a
+  // token is set every /api route needs it, rotation needs the current one,
+  // and the old one dies immediately. Starts unset (login with an empty
+  // token, then set one from the header menu).
+  let apiToken = '';
+  let rotatedAt = '';
+  const fp = (t: string) => (t ? createHash('sha256').update(t).digest('hex').slice(0, 8) : '');
+  const tokenStatus = () => ({
+    configured: !!apiToken,
+    source: apiToken ? 'file' : 'none',
+    rotated_at: rotatedAt || undefined,
+    fingerprint: fp(apiToken) || undefined,
+  });
 
   return async (req, res, next) => {
     const url = new URL(req.url || '/', 'http://mock');
@@ -46,6 +60,21 @@ function handler(): Connect.NextHandleFunction {
     if (path !== '/healthz' && !path.startsWith('/api/')) return next();
 
     if (path === '/healthz') return send(res, 200, data.healthz());
+
+    const authed = !apiToken || req.headers.authorization === 'Bearer ' + apiToken;
+    if (path === '/api/auth/token' && method === 'POST') {
+      if (!authed) return send(res, 401, { error: 'unauthorized' });
+      const b = await readBody(req);
+      const t = String(b.token || '');
+      if (!/^[A-Za-z0-9_-]{32,256}$/.test(t)) return send(res, 400, { error: 'token must be 32-256 base64url chars' });
+      if (t === apiToken) return send(res, 400, { error: 'new token equals the current one' });
+      await sleep(400);
+      apiToken = t;
+      rotatedAt = new Date().toISOString();
+      return send(res, 200, tokenStatus());
+    }
+    if (!authed) return send(res, 401, { error: 'unauthorized' });
+    if (path === '/api/auth/token') return send(res, 200, tokenStatus());
     if (path === '/api/status') return send(res, 200, data.status(subs));
     if (path === '/api/proxies/active') return send(res, 200, data.active(subs));
     if (path === '/api/nodes/health') return send(res, 200, data.nodesHealth());

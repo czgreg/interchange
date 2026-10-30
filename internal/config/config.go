@@ -157,7 +157,16 @@ type CapacityConfig struct {
 
 type APIConfig struct {
 	Listen string `yaml:"listen"`
-	Token  string `yaml:"token"`
+	// Token is the legacy inline bearer token. Used only when TokenFile does
+	// not exist yet; the first rotation through POST /api/auth/token moves
+	// the token into TokenFile and clears this field, so the yaml (and
+	// redeploy's /tmp pull, and every .bak) stop carrying it.
+	Token string `yaml:"token,omitempty"`
+	// TokenFile holds the bearer token once it has been set or rotated via
+	// the API (0600). Present → it wins over Token. Present but unreadable
+	// or empty → the API refuses every authenticated route with 503 rather
+	// than fall back to "no auth".
+	TokenFile string `yaml:"token_file,omitempty"`
 	// AllowFrom is a legacy/additive source-CIDR accept list rendered into
 	// nft.conf by install.sh (NOT enforced in Go; the process still binds
 	// Listen as given). The nft policy denies 10.8.0.0/16 and accepts other
@@ -306,7 +315,7 @@ func (c *ClashAPIConfig) ResolveSecret() error {
 	if err != nil {
 		return err
 	}
-	if err := writeSecretFile(c.SecretFile, s); err != nil {
+	if err := WriteSecretFile(c.SecretFile, s); err != nil {
 		return fmt.Errorf("clash_api: write %s: %w", c.SecretFile, err)
 	}
 	c.Secret = s
@@ -322,19 +331,22 @@ func randomSecret() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
-// writeSecretFile persists s with 0600 via temp-file + rename. O_EXCL on
-// the temp name means two processes racing to generate cannot interleave
-// writes; the loser's rename simply replaces the winner's identical-shape
-// file, and both re-read on next start.
-func writeSecretFile(path, s string) error {
+// WriteSecretFile persists s with 0600 via a private temp file, fsync and
+// rename, so a reader never sees a half-written secret. Shared by the
+// clash-api secret and the API bearer token.
+//
+// The temp name is unique per call (CreateTemp), not a fixed "<path>.tmp":
+// with a fixed name and O_EXCL, one crash between create and rename leaves
+// a stale .tmp behind that makes every later write fail.
+func WriteSecretFile(path, s string) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
 		return err
 	}
+	tmp := f.Name()
 	_, werr := f.WriteString(s + "\n")
 	if serr := f.Sync(); werr == nil {
 		werr = serr
@@ -904,6 +916,9 @@ func (c *Config) applyDefaults() {
 		// 18080 (not 8080) — feilian-sentry on the forwarding node already
 		// owns 127.0.0.1:8080.
 		c.API.Listen = "127.0.0.1:18080"
+	}
+	if c.API.TokenFile == "" {
+		c.API.TokenFile = "/var/lib/leap/api-token"
 	}
 	if c.Subscribe.HTTPTimeout == 0 {
 		c.Subscribe.HTTPTimeout = 30 * time.Second

@@ -16,6 +16,7 @@ import {
   IconDashboard,
   IconHistory,
   IconLink,
+  IconLock,
   IconMoonFill,
   IconPoweroff,
   IconRefresh,
@@ -32,6 +33,7 @@ import { emptySnapshot } from './snapshot';
 import { fmtClock, fmtTime } from './format';
 import Logo from './components/Logo';
 import Login from './Login';
+import TokenModal from './TokenModal';
 import Overview from './pages/Overview';
 import Nodes from './pages/Nodes';
 import Subscriptions from './pages/Subscriptions';
@@ -69,6 +71,7 @@ export default function App() {
   // Theme follows the OS until toggled; deliberately not persisted (the
   // page keeps nothing in web storage, see api.ts).
   const [dark, setDark] = useState(prefersDark);
+  const [tokenOpen, setTokenOpen] = useState(false);
   const busy = useRef(false);
 
   useEffect(() => {
@@ -217,9 +220,17 @@ export default function App() {
             <Dropdown
               position="br"
               droplist={
-                <Menu onClickMenuItem={(k) => k === 'logout' && onDisconnect()}>
+                <Menu
+                  onClickMenuItem={(k) => {
+                    if (k === 'logout') onDisconnect();
+                    if (k === 'token') setTokenOpen(true);
+                  }}
+                >
                   <Menu.Item key="node" disabled>
                     {api.currentBase() || location.origin}
+                  </Menu.Item>
+                  <Menu.Item key="token">
+                    <IconLock /> API Token
                   </Menu.Item>
                   <Menu.Item key="logout">
                     <IconPoweroff /> 断开连接
@@ -245,6 +256,7 @@ export default function App() {
           {view === 'transitions' && <TransitionsPage snap={snap} />}
         </Layout.Content>
       </Layout>
+      <TokenModal visible={tokenOpen} onClose={() => setTokenOpen(false)} />
     </Layout>
   );
 }

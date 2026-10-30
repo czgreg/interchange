@@ -147,6 +147,33 @@ func TestUIDoesNotUseWebStorage(t *testing.T) {
 	}
 }
 
+// The API token is generated in the browser. It must come from the CSPRNG,
+// in the alphabet and length validToken accepts, and the confirm modal
+// must keep its two gates — the token goes live, and the old one dies, the
+// moment it is sent.
+func TestUITokenGeneration(t *testing.T) {
+	apiSrc := stripComments(readUISource(t, "api.ts"))
+	if !strings.Contains(apiSrc, "crypto.getRandomValues") {
+		t.Error("api.ts generateToken does not use crypto.getRandomValues")
+	}
+	if strings.Contains(apiSrc, "Math.random") {
+		t.Error("api.ts uses Math.random — not acceptable for a credential")
+	}
+	if !strings.Contains(apiSrc, "new Uint8Array(32)") {
+		t.Error("generateToken must draw 32 bytes (43 base64url chars ≥ minTokenLen)")
+	}
+
+	modal := stripComments(readUISource(t, "TokenModal.tsx"))
+	for _, want := range []string{"saved &&", "tail === draft.slice(-4)"} {
+		if !strings.Contains(modal, want) {
+			t.Errorf("TokenModal.tsx lost its confirm gate %q", want)
+		}
+	}
+	if strings.Contains(modal, "console.") {
+		t.Error("TokenModal.tsx logs to the console — a token could end up there")
+	}
+}
+
 // Every /api path the UI calls must exist on the real server mux, so a
 // renamed endpoint fails the build's tests instead of silently 404-ing in
 // the browser.
