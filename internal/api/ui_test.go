@@ -65,6 +65,22 @@ func TestUIRedirectsBarePath(t *testing.T) {
 	}
 }
 
+// https://<node-ip>:18080 with no path must land on the console, not 404;
+// other unknown paths must still 404.
+func TestUIRootRedirects(t *testing.T) {
+	rec := httptest.NewRecorder()
+	uiMux(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/ui/" {
+		t.Fatalf("GET / = %d Location=%q, want 302 → /ui/", rec.Code, rec.Header().Get("Location"))
+	}
+
+	rec = httptest.NewRecorder()
+	uiMux(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/nope", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET /nope = %d, want 404", rec.Code)
+	}
+}
+
 func TestUISecurityHeaders(t *testing.T) {
 	rec := httptest.NewRecorder()
 	uiMux(t).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ui/", nil))

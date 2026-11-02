@@ -46,6 +46,13 @@ func (s *Server) registerUI(mux *http.ServeMux) {
 	mux.HandleFunc("GET /ui", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/ui/", http.StatusMovedPermanently)
 	})
+	// The bare origin is what an operator types (https://<node-ip>:18080);
+	// it used to answer "404 page not found". {$} matches "/" only, so
+	// unknown paths still 404. 302, not 301: browsers cache a 301 for good,
+	// and the root may serve something else one day.
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/ui/", http.StatusFound)
+	})
 	mux.Handle("GET /ui/", noStoreHTML(http.StripPrefix("/ui/", fileServer)))
 }
 
