@@ -8,8 +8,12 @@
 LEAP_NODE ?= <user>@<host>
 
 # Control-plane API (HTTPS, self-signed). Both optional:
-#   LEAP_TOKEN    — bearer token, once one is set on the node (UI → API Token)
-#   LEAP_TLS_PIN  — the cert key's pin; `make tls-pin` prints it. Without it
-#                   every make status/health/nodes reads it over SSH first.
-# LEAP_TOKEN   = 
-# LEAP_TLS_PIN = sha256//...
+#   LEAP_TOKEN    — bearer token, once one is set on the node (UI → API Token).
+#                   Keep it in a 0600 file OUTSIDE the repo and read it here:
+#                   the repo directory may be cloud-synced, and this file
+#                   would carry the token there.
+#   LEAP_TLS_PIN  — the cert key's pin (not a secret); `make tls-pin` prints
+#                   it. Without it every make status/health/nodes reads it
+#                   over SSH first.
+# LEAP_TOKEN   ?= $(shell cat $(HOME)/.config/leap-gateway/api-token 2>/dev/null)
+# LEAP_TLS_PIN ?= sha256//...

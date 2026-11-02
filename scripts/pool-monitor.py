@@ -46,6 +46,7 @@ except ImportError:
 DEFAULT_API = "https://127.0.0.1:18080"
 DEFAULT_OUT = "/var/lib/leap/pool-monitor.jsonl"
 DEFAULT_STATE = "/var/lib/leap/pool-monitor-state.json"
+DEFAULT_TOKEN_FILE = "/var/lib/leap/api-token"
 
 # Mirrors internal/nodescorer/helpers.go compositeScore. Kept in sync by hand;
 # the passive term is omitted because /api/nodes/health exposes passive stats
@@ -60,11 +61,27 @@ def composite(node):
     return float(p95) + 2.0 * float(jitter) + 5000.0 * fail * fail
 
 
-def get_json(api, path, timeout=8, pin=None):
+def resolve_token(token_file):
+    """$LEAP_TOKEN, else the node's own token file.
+
+    The systemd unit runs as root with no environment, so on the node the
+    file is the only place the token can come from. Absent file = the node
+    has no token yet, which the API answers without auth.
+    """
+    tok = os.environ.get("LEAP_TOKEN", "").strip()
+    if tok or not token_file:
+        return tok
+    try:
+        with open(token_file) as f:
+            return f.read().strip()
+    except FileNotFoundError:
+        return ""
+
+
+def get_json(api, path, timeout=8, pin=None, token=""):
     headers = {}
-    tok = os.environ.get("LEAP_TOKEN", "")
-    if tok:
-        headers["Authorization"] = "Bearer " + tok
+    if token:
+        headers["Authorization"] = "Bearer " + token
     # Runs on the node, so with no --tls-pin / $LEAP_TLS_PIN the pin comes
     # from the node's own cert file.
     status, body = leaptls.request(api, path, leaptls.resolve_pin(pin), headers=headers, timeout=timeout)
@@ -108,15 +125,18 @@ def main():
     ap.add_argument("--print", action="store_true", dest="do_print")
     ap.add_argument("--tls-pin", default=None,
                     help="API cert pin sha256//... (default: $LEAP_TLS_PIN, else the node's cert file)")
+    ap.add_argument("--token-file", default=DEFAULT_TOKEN_FILE,
+                    help="API bearer token file, used when $LEAP_TOKEN is unset (default: %(default)s)")
     args = ap.parse_args()
+    token = resolve_token(args.token_file)
 
     now = datetime.now(timezone.utc)
     now_iso = now.isoformat().replace("+00:00", "Z")
     now_ts = time.time()
 
     try:
-        status = get_json(args.api, "/api/status", pin=args.tls_pin)
-        health = get_json(args.api, "/api/nodes/health", pin=args.tls_pin)
+        status = get_json(args.api, "/api/status", pin=args.tls_pin, token=token)
+        health = get_json(args.api, "/api/nodes/health", pin=args.tls_pin, token=token)
     except leaptls.PinError as e:
         print("pool-monitor: %s" % e, file=sys.stderr)
         return 1

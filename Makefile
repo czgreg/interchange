@@ -40,12 +40,17 @@ LEAP_TLS_PIN ?= $(shell $(SSH) "sudo -n bash -c '/usr/local/bin/leap-gateway --c
 # An empty pin must fail the handshake, not disable pinning: substitute a
 # pin no key can match.
 LEAP_CURL    = curl -s --max-time 5 -k --pinnedpubkey "$(or $(LEAP_TLS_PIN),sha256//no-pin-available)"
-# Bearer token for the control-plane API (api.token in gateway.yaml).
-# Empty → no Authorization header, which is correct only when the node
-# also leaves api.token empty. Export LEAP_TOKEN in your shell or pass
-# `make LEAP_TOKEN=... status`.
+# Bearer token for the control-plane API. Empty → no Authorization header,
+# correct only while the node has no token. Set it in local.mk — ideally
+# read from a 0600 file outside this repo, since the repo directory may be
+# cloud-synced (see local.mk.example) — or export it in your shell.
 LEAP_TOKEN  ?=
 LEAP_AUTH   := $(if $(LEAP_TOKEN),-H "Authorization: Bearer $(LEAP_TOKEN)",)
+# Exported so deploy.sh / redeploy-full.sh see it: they read LEAP_TOKEN from
+# the environment, and make does not pass its variables down otherwise —
+# with a token on the node, redeploy's post-install check would get 401.
+# Via the environment, not argv: recipe lines (and `make -n`) never show it.
+export LEAP_TOKEN
 GATEWAY_YAML?= ./gateway.yaml
 GOOS        ?= linux
 GOARCH      ?= amd64
