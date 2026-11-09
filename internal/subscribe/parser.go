@@ -141,13 +141,19 @@ func (m *Manager) LastHealth() []SubscriptionHealth {
 // (e.UserAgent == "") AND the first fetch with the global UA either
 //   - returns HTTP 5xx (some airports answer "wrong UA" with 500 instead
 //     of a clean 4xx — ash class), or
-//   - succeeds with 0 parsed nodes (some airports return 200 + empty
-//     proxies list for the wrong UA — yuyun class),
+//   - fetches and parses cleanly (any node count, zero included),
 //
-// Refresh retries once with the alternate UA family (Clash↔sing-box). If
-// the retry yields nodes, the discovered UA is fired through the
-// onUADiscovered callback so the caller can persist it to yaml; the
-// happy-path fetch the next refresh round goes straight to the right UA.
+// Refresh also fetches with the alternate UA family (Clash↔sing-box) and
+// keeps whichever answer has MORE nodes; a tie keeps the primary. Comparing
+// counts rather than retrying only on zero matters because providers gate
+// by UA with partial lists, not just empty ones: on 2026-10-30 沃迪 started
+// answering the Clash UA with its 16 trojan nodes only (13 after banners,
+// no US) while sing-box got all 49 incl. 33 hy2. The zero-only rule never
+// fired, so 33 nodes silently vanished for 10 days. The cost is one extra
+// fetch per UA-less subscription per round; refreshes are manual or rare.
+//
+// When the alternate wins, the discovered UA is fired through the
+// onUADiscovered callback so the caller can tell the operator to pin it.
 func (m *Manager) Refresh(ctx context.Context) ([]SubscriptionResult, error) {
 	results := make([]SubscriptionResult, 0, len(m.entries))
 	health := make([]SubscriptionHealth, 0, len(m.entries))
@@ -174,39 +180,46 @@ func (m *Manager) Refresh(ctx context.Context) ([]SubscriptionResult, error) {
 		if fetchErr == nil {
 			parsed, parseErr = ParseBytes(e.Name, e.Format, body)
 		}
-		// Auto-fallback decision tree.
-		retry := false
+		// Auto-fallback decision tree. 4xx, timeouts and parse errors are
+		// answers about the URL or the network, not the UA: no alternate.
+		compare := false
 		if e.UserAgent == "" {
 			if h := AsHTTPError(fetchErr); h != nil && h.Status >= 500 && h.Status < 600 {
-				retry = true
+				compare = true
 			}
-			if fetchErr == nil && parseErr == nil && len(parsed.Outbounds) == 0 {
-				retry = true
+			if fetchErr == nil && parseErr == nil {
+				compare = true
 			}
 		}
-		if retry {
-			usedUA := e.UserAgent
-			if usedUA == "" {
-				usedUA = m.globalUA
-			}
+		if compare {
+			usedUA := m.globalUA
 			altUA := alternateUA(usedUA)
 			if altUA != "" && altUA != usedUA {
 				body2, usage2, err2 := m.fetcher.Fetch(ctx, e.URL, altUA)
-				if usage2 != nil {
-					usage = usage2
-				}
 				if err2 == nil {
-					if r2, perr := ParseBytes(e.Name, e.Format, body2); perr == nil && len(r2.Outbounds) > 0 {
+					r2, perr := ParseBytes(e.Name, e.Format, body2)
+					primaryNodes := 0
+					if fetchErr == nil {
+						primaryNodes = len(parsed.Outbounds)
+					}
+					if perr == nil && len(r2.Outbounds) > primaryNodes {
 						slog.Info("subscribe: discovered ua override",
 							"name", e.Name, "ua", altUA, "primary_ua", usedUA,
-							"primary_outcome", primaryOutcome(fetchErr, parseErr, len(parsed.Outbounds)))
+							"primary_outcome", primaryOutcome(fetchErr, parseErr, primaryNodes),
+							"primary_nodes", primaryNodes, "nodes", len(r2.Outbounds))
 						parsed = r2
 						parseErr = nil
 						fetchErr = nil
+						if usage2 != nil {
+							usage = usage2
+						}
 						if m.onUADiscovered != nil {
 							m.onUADiscovered(e.Name, altUA)
 						}
 					}
+				}
+				if usage == nil {
+					usage = usage2
 				}
 			}
 		}

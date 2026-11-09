@@ -49,8 +49,22 @@ func dualBehavior(t *testing.T, clashHandler, singboxHandler http.HandlerFunc) *
 	}))
 }
 
-// TestRefresh_NoFallbackOnHappyPath: Clash UA already works → no fallback.
-func TestRefresh_NoFallbackOnHappyPath(t *testing.T) {
+// twoClash / threeSingBox model 沃迪 since 2026-10-30: the Clash UA gets a
+// partial list, the sing-box UA the full one.
+const twoClash = `proxies:
+- {name: t1, type: trojan, server: example.com, port: 443, password: x, sni: example.com}
+- {name: t2, type: trojan, server: example.com, port: 444, password: x, sni: example.com}
+`
+
+const threeSingBox = `{"outbounds":[
+{"type":"trojan","tag":"t1","server":"example.com","server_port":443,"password":"x"},
+{"type":"trojan","tag":"t2","server":"example.com","server_port":444,"password":"x"},
+{"type":"hysteria2","tag":"us1","server":"example.com","server_port":8443,"password":"x"}]}`
+
+// TestRefresh_TieKeepsPrimary: both UAs return the same node count → the
+// alternate is fetched for comparison, but the primary answer is kept and
+// no override is reported.
+func TestRefresh_TieKeepsPrimary(t *testing.T) {
 	t.Parallel()
 	var clashHits, singboxHits atomic.Int32
 	srv := dualBehavior(t,
@@ -65,9 +79,11 @@ func TestRefresh_NoFallbackOnHappyPath(t *testing.T) {
 	)
 	defer srv.Close()
 
+	cbFired := false
 	mgr := NewManagerWithFetch([]config.SubscriptionEntry{
 		{Name: "ok", URL: srv.URL, Format: "auto", Enabled: true},
-	}, 5*time.Second, "ClashforWindows/0.20.39")
+	}, 5*time.Second, "ClashforWindows/0.20.39").
+		WithUADiscoveryCallback(func(_, _ string) { cbFired = true })
 
 	results, err := mgr.Refresh(context.Background())
 	if err != nil {
@@ -76,9 +92,88 @@ func TestRefresh_NoFallbackOnHappyPath(t *testing.T) {
 	if len(results) != 1 || len(results[0].Outbounds) != 1 {
 		t.Fatalf("results = %v", results)
 	}
-	if clashHits.Load() != 1 || singboxHits.Load() != 0 {
-		t.Errorf("expected 1 Clash + 0 sing-box hits, got Clash=%d sing-box=%d",
+	if results[0].Format != "clash" {
+		t.Errorf("format = %q, want clash (primary kept on tie)", results[0].Format)
+	}
+	if clashHits.Load() != 1 || singboxHits.Load() != 1 {
+		t.Errorf("expected 1 Clash + 1 sing-box hits, got Clash=%d sing-box=%d",
 			clashHits.Load(), singboxHits.Load())
+	}
+	if cbFired {
+		t.Error("discovery callback must not fire on a tie")
+	}
+}
+
+// TestRefresh_FallbackOnPartialList: 沃迪-class — the Clash UA gets a
+// non-empty but smaller list. The old zero-only rule kept it; the alternate
+// with more nodes must win, and its usage header must be the one recorded.
+func TestRefresh_FallbackOnPartialList(t *testing.T) {
+	t.Parallel()
+	srv := dualBehavior(t,
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("subscription-userinfo", "upload=1; download=1; total=100")
+			_, _ = w.Write([]byte(twoClash))
+		},
+		func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("subscription-userinfo", "upload=2; download=2; total=200")
+			_, _ = w.Write([]byte(threeSingBox))
+		},
+	)
+	defer srv.Close()
+
+	var cbMu sync.Mutex
+	var cbUA string
+	mgr := NewManagerWithFetch([]config.SubscriptionEntry{
+		{Name: "woodi-like", URL: srv.URL, Format: "auto", Enabled: true},
+	}, 5*time.Second, "ClashforWindows/0.20.39").
+		WithUADiscoveryCallback(func(_, ua string) {
+			cbMu.Lock()
+			cbUA = ua
+			cbMu.Unlock()
+		})
+
+	results, err := mgr.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if len(results) != 1 || len(results[0].Outbounds) != 3 {
+		t.Fatalf("want 3 outbounds from sing-box, got %+v", results)
+	}
+	if h := mgr.LastHealth(); len(h) != 1 || h[0].Outcome != "ok" || h[0].NodeCount != 3 {
+		t.Errorf("health = %+v, want ok/3", h)
+	}
+	if u := mgr.Usage()["woodi-like"]; u.Total != 200 {
+		t.Errorf("usage total = %d, want 200 (from the winning fetch)", u.Total)
+	}
+	cbMu.Lock()
+	defer cbMu.Unlock()
+	if cbUA != "sing-box/1.10.7" {
+		t.Errorf("callback ua = %q, want sing-box/1.10.7", cbUA)
+	}
+}
+
+// TestRefresh_AlternateErrorKeepsPrimary: the alternate UA answers 500 (ash
+// class seen from the other side) → the primary's nodes stand, no error.
+func TestRefresh_AlternateErrorKeepsPrimary(t *testing.T) {
+	t.Parallel()
+	srv := dualBehavior(t,
+		func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(twoClash))
+		},
+		nil, // sing-box UA → 500
+	)
+	defer srv.Close()
+
+	mgr := NewManagerWithFetch([]config.SubscriptionEntry{
+		{Name: "clash-only", URL: srv.URL, Format: "auto", Enabled: true},
+	}, 5*time.Second, "ClashforWindows/0.20.39")
+
+	results, err := mgr.Refresh(context.Background())
+	if err != nil {
+		t.Fatalf("Refresh: %v", err)
+	}
+	if len(results) != 1 || len(results[0].Outbounds) != 2 {
+		t.Fatalf("want primary's 2 outbounds, got %+v", results)
 	}
 }
 
