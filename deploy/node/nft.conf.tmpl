@@ -8,6 +8,20 @@ add table inet leap
 flush table inet leap
 
 table inet leap {
+  set private_v4 {
+    type ipv4_addr
+    flags interval
+    elements = {
+      10.0.0.0/8,
+      100.64.0.0/10,
+      127.0.0.0/8,
+      169.254.0.0/16,
+      172.16.0.0/12,
+      192.168.0.0/16,
+      198.18.0.0/15,
+    }
+  }
+
   chain prerouting {
     type filter hook prerouting priority mangle; policy accept;
 
@@ -17,10 +31,23 @@ table inet leap {
     iifname "tun0" ip saddr @CLIENT_SUBNET@ udp dport 53 accept
     iifname "tun0" ip saddr @CLIENT_SUBNET@ tcp dport 53 accept
 
+    # Clamp inbound SYN/SYN-ACK MSS from public peers so local outbound sockets
+    # (mihomo dial-outs) cap upload segments <= 1360B (<= 1412B IP), avoiding
+    # upstream PMTUD black holes (e.g. 1450B tunnel cap).
+    iifname != "lo" ip saddr != @private_v4 tcp flags syn / syn,rst tcp option maxseg size > 1360 tcp option maxseg size set 1360
+
     # Non-DNS TCP/UDP is handled by iptables TPROXY rules in iproute.sh.
     # No fwmark here — TPROXY intercepts on the mangle table PREROUTING
     # hook at the same priority and routes packets to mihomo's tproxy-port,
     # preserving the original client sourceIP (10.8.x.x).
+  }
+
+  chain postrouting {
+    type filter hook postrouting priority mangle; policy accept;
+
+    # Clamp outbound SYN/SYN-ACK MSS toward public peers so return segments
+    # also stay <= 1360B.
+    oifname != "lo" ip daddr != @private_v4 tcp flags syn / syn,rst tcp option maxseg size > 1360 tcp option maxseg size set 1360
   }
 
   # leap-gateway API access — deny FeiLian client addresses, allow the rest.

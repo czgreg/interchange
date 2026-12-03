@@ -14,7 +14,7 @@
 #
 # Companion files (same directory as this script):
 #   leap-mihomo.service / leap-gateway.service / leap-nft.service /
-#   nft.conf.tmpl / iproute.sh / logrotate-leap.conf
+#   nft.conf.tmpl / iproute.sh / logrotate-leap.conf / 99-leap-pmtud.conf
 #
 # Engine is mihomo. The legacy sing-box-as-data-plane path was removed
 # in 2026-06; sing-box is still installed as a CLI helper because
@@ -302,6 +302,14 @@ install_nft() {
   log "iproute.sh installed"
 }
 
+install_sysctl() {
+  if [ -f "$SCRIPT_DIR/99-leap-pmtud.conf" ]; then
+    install -m 0644 "$SCRIPT_DIR/99-leap-pmtud.conf" /etc/sysctl.d/99-leap-pmtud.conf
+    sysctl -p /etc/sysctl.d/99-leap-pmtud.conf >/dev/null
+    log "sysctl applied: tcp_mtu_probing=$(sysctl -n net.ipv4.tcp_mtu_probing)"
+  fi
+}
+
 # ---------------------------------------------------------------------------
 # 6. Install systemd units + logrotate, enable, start
 
@@ -371,6 +379,7 @@ main() {
   install_singbox_cli
   install_leap
   install_nft
+  install_sysctl
   install_units
   prerender_config
   start_services

@@ -11,7 +11,7 @@
 #   geoip.metadb          (mihomo's MaxMind DB; required by geoip routing rules)
 #   gateway.yaml          (operator-supplied; defaults to ./gateway.yaml)
 #   <deploy/node/* files> (install.sh, *.service, nft.conf.tmpl,
-#                          iproute.sh, logrotate-leap.conf)
+#                          iproute.sh, logrotate-leap.conf, 99-leap-pmtud.conf)
 #   rule-sets/*.mrs       (cn infra + tags referenced by gateway.yaml's
 #                          whitelist, fetched from MetaCubeX /meta/ branch)
 #
@@ -136,12 +136,13 @@ cp "$GATEWAY_YAML" "$STAGE_DIR/gateway.yaml"
 log "gateway.yaml copied from $GATEWAY_YAML"
 
 # 5. deploy/node/* — install.sh, *.service, nft.conf.tmpl, iproute.sh,
-# logrotate-leap.conf. leap-singbox.service was removed in the 2026-06
-# sing-box engine cleanup; only mihomo + gateway + nft units ship now.
+# logrotate-leap.conf, 99-leap-pmtud.conf. leap-singbox.service was removed in
+# the 2026-06 sing-box engine cleanup; only mihomo + gateway + nft units ship now.
 cp deploy/node/install.sh \
    deploy/node/iproute.sh \
    deploy/node/nft.conf.tmpl \
    deploy/node/logrotate-leap.conf \
+   deploy/node/99-leap-pmtud.conf \
    deploy/node/leap-mihomo.service \
    deploy/node/leap-gateway.service \
    deploy/node/leap-nft.service \
