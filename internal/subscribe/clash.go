@@ -158,6 +158,13 @@ func applyClashTLS(o Outbound, p map[string]any) {
 	} else if fp != "" {
 		tls["utls"] = map[string]any{"enabled": true, "fingerprint": fp}
 	}
+	// Certificate fingerprint (sha256 hex) for pinning. Self-signed or
+	// non-CA-issued certs often ship with a fingerprint to skip CA validation
+	// yet still verify the cert identity. Store it in tls.certificate_sha256
+	// for later retrieval by applyTLSToClash in proxies.go.
+	if certFP, ok := p["fingerprint"].(string); ok && certFP != "" {
+		tls["certificate_sha256"] = certFP
+	}
 	o["tls"] = tls
 }
 

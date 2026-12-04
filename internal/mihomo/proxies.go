@@ -220,6 +220,12 @@ func applyTLSToClash(p map[string]any, o subscribe.Outbound) {
 			p["client-fingerprint"] = fp
 		}
 	}
+	// Certificate fingerprint (sha256 hex) for pinning. Self-signed or
+	// non-CA-issued certs often ship with a fingerprint to skip CA validation
+	// yet still verify the cert identity. Reverse of clash.go's applyClashTLS.
+	if certFP, ok := tls["certificate_sha256"].(string); ok && certFP != "" {
+		p["fingerprint"] = certFP
+	}
 }
 
 // applyTransportToClash maps a sing-box transport block back to clash's
