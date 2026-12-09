@@ -1,6 +1,7 @@
 # 成人内容拦截（`route.adult_block`）方案
 
-**状态**：已实现（2026-12-09），**未部署**；92 与实验节点均未安装新包。
+**状态**：已实现并部署到 92（2026-12-09，`0886e8a`），**开关仍为 `false`**，线上行为未变。
+验收记录：`mihomo -t` 通过；`/var/lib/leap/mihomo/rule-sets/` 下 `category-porn.mrs`（51 KB）与 `nsfw.txt`（1.9 MB / 103,462 条）已安装；`GET /api/adult-block` 返回 `{"enabled":false,"rule_set_installed":true,"allow":[]}`；`subscriptions[]` 与部署前备份逐字节一致。实验节点未部署。
 **参考**：`../turnout-gateway` 的已上线实现（`CHANGES-FROM-UPSTREAM.md` §九、`internal/mihomo/rules.go`、`internal/api/adultblock.go`、`scripts/stage.sh`），同一引擎版本（mihomo v1.19.26）。
 
 ---
