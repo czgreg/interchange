@@ -521,6 +521,25 @@ type RouteConfig struct {
 
 	// Whitelist is consulted only when Mode == "whitelist".
 	Whitelist WhitelistConfig `yaml:"whitelist"`
+
+	// AdultBlock rejects connections to two adult-content domain lists,
+	// rendered ahead of the CN-direct rules so CN-hosted domains are
+	// covered too. Off by default. This is domain-list matching, not
+	// content detection: ECH, IP-only destinations and in-platform
+	// content are not covered.
+	//	category-porn  MetaCubeX .mrs; compiled entries are `+.domain`
+	//	nsfw           HaGeZi NSFW, ~90k domains, shipped as staged text
+	//	               normalized to `+.domain` per line by stage.sh
+	// Both files are packaged by scripts/stage.sh; the API refuses to
+	// enable the switch unless they are on disk (a missing provider
+	// would make mihomo log an error and match nothing).
+	AdultBlock bool `yaml:"adult_block"`
+
+	// AdultBlockAllow is the false-positive escape hatch: bare domain
+	// suffixes emitted as DOMAIN-SUFFIX ahead of the REJECT rules. In
+	// whitelist mode they resolve DIRECT (matching the MATCH fallthrough);
+	// otherwise they follow normal overseas routing.
+	AdultBlockAllow StringList `yaml:"adult_block_allow"`
 }
 
 // WhitelistConfig enumerates what's allowed through the airport in

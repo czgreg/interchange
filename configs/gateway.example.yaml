@@ -187,6 +187,21 @@ data_plane:
       ip_cidr:  []         # e.g. 149.154.0.0/16
       fake_ip_skip: []     # synced to data_plane.dns.fake_ip_skip_suffixes on PUT
 
+    # Adult-content blocking. Two domain lists are rejected ahead of the
+    # CN-direct rules (so CN-hosted domains are covered too):
+    #   category-porn  MetaCubeX .mrs, compiled with `+.domain` entries
+    #   nsfw           HaGeZi NSFW, ~90k domains; stage.sh normalizes each
+    #                  line to `+.domain`
+    # Both files ship with every deploy (scripts/stage.sh hard-gates them).
+    # This is domain-list matching, not content detection: ECH, IP-only
+    # destinations and in-platform content are not covered. Enabling fails
+    # (409) unless both files are on disk.
+    adult_block: false
+    # False-positive escape hatch. Bare domains or +./*. spellings; emitted
+    # as DOMAIN-SUFFIX ahead of the REJECT rules. In whitelist mode they
+    # resolve DIRECT; otherwise they follow normal overseas routing.
+    adult_block_allow: []
+
   # mihomo's load-balance internal probe + url-test. Distinct from
   # node_qualify below (which is leap-gateway's own scorer).
   #

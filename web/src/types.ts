@@ -232,6 +232,16 @@ export interface RuleSets {
   geoips: RuleSetSide;
 }
 
+/** GET/PUT /api/adult-block — the adult-content switch and its exemption
+ *  list. rule_set_installed=false means a provider file is missing, so the
+ *  switch cannot be enabled (PUT answers 409) until the node is redeployed. */
+export interface AdultBlockState {
+  enabled: boolean;
+  rule_set_installed: boolean;
+  missing?: string[];
+  allow: string[];
+}
+
 /** GET /api/whitelist/resolved — flat lists for FeiLian's 极速模式. */
 export interface ResolvedWhitelist {
   input: { geosites: string[]; geoips: string[]; domain_suffix: string[]; ip_cidr: string[] };

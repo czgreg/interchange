@@ -233,11 +233,16 @@ install_leap() {
   source /etc/leap/env
   log "env file written: subnet=${LEAP_CLIENT_SUBNET:-?} tproxy_port=${LEAP_TPROXY_PORT:-0}"
 
-  # rule-sets — baked into the tarball by stage.sh as .mrs files.
-  if [ -d "$SCRIPT_DIR/rule-sets" ] && compgen -G "$SCRIPT_DIR/rule-sets/*.mrs" >/dev/null; then
-    install -m 0644 "$SCRIPT_DIR"/rule-sets/*.mrs /var/lib/leap/mihomo/rule-sets/
-    n=$(find "$SCRIPT_DIR/rule-sets" -name '*.mrs' | wc -l | tr -d ' ')
-    log "rule-sets installed ($n .mrs in /var/lib/leap/mihomo/rule-sets/)"
+  # rule-sets — baked into the tarball by stage.sh as .mrs files (plus
+  # nsfw.txt for adult-content blocking, which mihomo loads as a text
+  # rule-provider).
+  if [ -d "$SCRIPT_DIR/rule-sets" ]; then
+    for f in "$SCRIPT_DIR"/rule-sets/*.mrs "$SCRIPT_DIR"/rule-sets/*.txt; do
+      [ -e "$f" ] || continue
+      install -m 0644 "$f" /var/lib/leap/mihomo/rule-sets/
+    done
+    n=$(find "$SCRIPT_DIR/rule-sets" -maxdepth 1 \( -name '*.mrs' -o -name '*.txt' \) | wc -l | tr -d ' ')
+    log "rule-sets installed ($n files in /var/lib/leap/mihomo/rule-sets/)"
   fi
 
   # mihomo's geoip.metadb (used by the geoip-cn routing rule). If staged,

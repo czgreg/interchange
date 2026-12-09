@@ -487,6 +487,17 @@ func runValidate(cfg *config.Config, r api.Renderer) error {
 			}
 		}
 	}
+	// Adult-content blocking fails silently at runtime when a provider file
+	// is missing (mihomo logs and serves with the rule matching nothing), so
+	// refuse to validate a config that claims to block without its lists.
+	if cfg.DataPlane.Route.AdultBlock {
+		for _, rs := range mihomo.AdultRuleSets {
+			p := filepath.Join(cfg.DataPlane.RuleSetsDir, rs.File)
+			if _, err := os.Stat(p); err != nil {
+				return fmt.Errorf("validate: adult_block is on but %s is missing at %s — run scripts/stage.sh", rs.File, p)
+			}
+		}
+	}
 
 	return nil
 }

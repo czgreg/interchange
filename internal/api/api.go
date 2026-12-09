@@ -79,6 +79,10 @@ type Renderer interface {
 	// Synced on every PUT /api/whitelist so the renderer emits the updated
 	// nameserver-policy without a separate config reload.
 	SetFakeIPSkip(suffixes []string)
+	// SetAdultBlock re-seats the adult-content switch and its exemption
+	// list. Called on PUT /api/adult-block and on every re-render so a
+	// toggle survives renders triggered from other endpoints.
+	SetAdultBlock(enabled bool, allow []string)
 	// AssignmentForIP returns the HRW-ordered routing members assigned to
 	// one terminal IP. ([primary, secondary, ...], true) when the IP is
 	// inside the configured client_subnet AND the routing pool is non-empty,
@@ -138,6 +142,9 @@ func NewServer(deps Deps) *Server {
 	mux.HandleFunc("GET /api/whitelist/resolved", s.auth(s.handleWhitelistResolved))
 
 	mux.HandleFunc("GET /api/rule-sets", s.auth(s.handleRuleSetsGet))
+
+	mux.HandleFunc("GET /api/adult-block", s.auth(s.handleAdultBlockGet))
+	mux.HandleFunc("PUT /api/adult-block", s.auth(s.handleAdultBlockPut))
 
 	mux.HandleFunc("GET /api/subscriptions", s.auth(s.handleSubscriptionsGet))
 	mux.HandleFunc("POST /api/subscriptions", s.auth(s.handleSubscriptionsPost))

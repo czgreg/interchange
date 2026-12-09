@@ -14,6 +14,8 @@
 #                          iproute.sh, logrotate-leap.conf, 99-leap-pmtud.conf)
 #   rule-sets/*.mrs       (cn infra + tags referenced by gateway.yaml's
 #                          whitelist, fetched from MetaCubeX /meta/ branch)
+#   rule-sets/nsfw.txt    (HaGeZi adult list, normalized to `+.domain` —
+#                          mihomo loads it as a text rule-provider)
 #
 # Engine is always mihomo; the sing-box-based renderer was removed
 # in 2026-06. /usr/local/bin/sing-box is still shipped because the
@@ -167,6 +169,13 @@ mkdir -p "$RULESETS_CACHE" "$STAGE_DIR/rule-sets"
 RULESET_ENTRIES=(
   "geosite-cn.mrs|https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/cn.mrs"
   "geoip-cn.mrs|https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geoip/cn.mrs"
+  # Adult-content blocking (route.adult_block). Shipped unconditionally —
+  # the console toggle cannot download anything, and enabling is refused
+  # unless both are on disk. The .mrs is compiled with `+.domain` entries;
+  # the text list is normalized to `+.domain` per line below.
+  # internal/mihomo.AdultRuleSets is the source of truth; keep in step.
+  "category-porn.mrs|https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-porn.mrs"
+  "nsfw.txt|https://raw.githubusercontent.com/HaGeZi/dns-blocklists/main/wildcard/nsfw-onlydomains.txt"
 )
 
 # Tags requested by gateway.yaml as full URLs — legacy form, kept for yaml
@@ -255,7 +264,7 @@ for e in "${RULESET_ENTRIES[@]:-}"; do
   esac
 done
 
-log "fetching ${#DEDUPED_ENTRIES[@]} rule-set .mrs files (cn infra + gateway.yaml whitelist)"
+log "fetching ${#DEDUPED_ENTRIES[@]} rule-set files (cn infra + adult block + gateway.yaml whitelist)"
 fetched=0
 skipped=0
 for entry in "${DEDUPED_ENTRIES[@]:-}"; do
@@ -275,6 +284,41 @@ for entry in "${DEDUPED_ENTRIES[@]:-}"; do
   fetched=$((fetched+1))
 done
 log "rule-sets staged: $fetched ok, $skipped skipped ($(du -sh "$STAGE_DIR/rule-sets" | cut -f1))"
+
+# Adult-content list: HaGeZi ships one BARE domain per line. mihomo's
+# behavior=domain matches a bare entry as an EXACT host, so "example.com"
+# never matches www.example.com — verified against v1.19.26 (bare
+# x.invalid did not match www.x.invalid; +.x.invalid did). Rewrite every
+# entry to `+.domain`, which covers the apex and all subdomains.
+# `*.domain` / `.domain` are widened for the same reason: a blocklist
+# should not silently miss the other half.
+#
+# Only nsfw.txt is normalized. The whitelist/ad rule-sets keep their
+# historic bare-domain form; widening those is a separate false-positive
+# review.
+NSFW_SRC="$STAGE_DIR/rule-sets/nsfw.txt"
+if [ -s "$NSFW_SRC" ]; then
+  awk '
+    { gsub(/\r/, ""); sub(/\.$/, "") }
+    /^[[:space:]]*#/ { next }
+    /^[[:space:]]*$/ { next }
+    /[[:space:]\/]/  { next }
+    /^\+\./          { print; next }
+    /^\*\./          { sub(/^\*\./, "+."); print; next }
+    /^\./            { sub(/^\./, "+."); print; next }
+    { print "+." $0 }
+  ' "$NSFW_SRC" > "$NSFW_SRC.tmp"
+  mv "$NSFW_SRC.tmp" "$NSFW_SRC"
+fi
+
+# Adult-content blocking has a silent runtime failure mode (mihomo logs
+# "no such file" and keeps serving with the rule matching nothing), so its
+# two files get a hard gate. internal/mihomo.AdultRuleSets is the source
+# of truth; keep this list in step.
+for f in category-porn.mrs nsfw.txt; do
+  [ -s "$STAGE_DIR/rule-sets/$f" ] \
+    || fail "$f missing — adult-content blocking would silently match nothing; check network or the STAGE_CACHE/rule-sets copy"
+done
 
 # 7. Tarball.
 TARBALL="$OUT_DIR/leap-stage.tgz"

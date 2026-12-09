@@ -12,11 +12,12 @@ import {
   Select,
   Space,
   Statistic,
+  Switch,
   Tag,
 } from '@arco-design/web-react';
 import { IconRefresh, IconSave, IconUndo } from '@arco-design/web-react/icon';
 import * as api from '../api';
-import type { RuleSetEntry, RuleSets, ResolvedWhitelist, Whitelist } from '../types';
+import type { AdultBlockState, RuleSetEntry, RuleSets, ResolvedWhitelist, Whitelist } from '../types';
 import { ago, fmtTime } from '../format';
 
 const { Row, Col } = Grid;
@@ -73,6 +74,141 @@ function normalize(wl: Whitelist): Whitelist {
 }
 
 const same = (a: Whitelist | null, b: Whitelist) => a != null && JSON.stringify(a) === JSON.stringify(b);
+
+/* AdultBlockCard — the adult-content switch plus its exemption list.
+ * Independent of the whitelist form: it owns PUT /api/adult-block, which
+ * re-renders and hot-reloads mihomo on its own. The exemption list exists
+ * because these are community domain lists — health, sex-ed and community
+ * resources do get caught, and this is the only escape hatch. */
+function AdultBlockCard() {
+  const [state, setState] = useState<AdultBlockState | null>(null);
+  const [enabled, setEnabled] = useState(false);
+  const [allow, setAllow] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setErr('');
+    try {
+      const s = await api.getAdultBlock();
+      setState(s);
+      setEnabled(s.enabled);
+      setAllow(s.allow);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const dirty =
+    state != null &&
+    (enabled !== state.enabled || JSON.stringify(trimAll(allow)) !== JSON.stringify(state.allow));
+
+  const save = () => {
+    if (enabled && state && !state.rule_set_installed) {
+      Message.error('节点上缺少规则集文件，先重新部署再开启。');
+      return;
+    }
+    Modal.confirm({
+      title: enabled ? '开启成人内容封禁？' : '关闭成人内容封禁？',
+      content: (
+        <div>
+          名单内成人域名的请求会被直接拒绝。这是<b>域名名单匹配</b>，不是内容识别：
+          ECH 加密 SNI、纯 IP 地址、平台内/图片搜索/即时通讯内容都不覆盖；命中表现为连接重置，
+          没有提示页。保存会重载 mihomo（约 3–5 秒中断）。
+        </div>
+      ),
+      okText: '保存并重载',
+      onOk: async () => {
+        setSaving(true);
+        setErr('');
+        try {
+          const next = await api.putAdultBlock(enabled, trimAll(allow));
+          setState(next);
+          setEnabled(next.enabled);
+          setAllow(next.allow);
+          Message.success('成人内容封禁设置已保存');
+        } catch (e) {
+          setErr((e as Error).message);
+        } finally {
+          setSaving(false);
+        }
+      },
+    });
+  };
+
+  const missing = state?.missing || [];
+
+  return (
+    <Card
+      bordered={false}
+      className="mb"
+      title="成人内容封禁"
+      extra={<span className="dim">PUT /api/adult-block</span>}
+      loading={loading}
+    >
+      <Space size={12} wrap>
+        <Switch
+          checked={enabled}
+          onChange={setEnabled}
+          disabled={saving || (state != null && !state.rule_set_installed && !state.enabled)}
+        />
+        <span>{enabled ? '已开启' : '未开启'}</span>
+        <Tag size="small" color={state?.rule_set_installed ? 'green' : 'red'}>
+          {state?.rule_set_installed ? '规则集已安装' : '规则集缺失'}
+        </Tag>
+      </Space>
+
+      {missing.length > 0 && (
+        <Alert
+          type="error"
+          className="mt"
+          title="节点缺少规则集文件"
+          content={`缺少 ${missing.join('、')}。这些文件由部署包提供，重新部署（make redeploy-92 或 scripts/stage.sh）后即可开启。`}
+        />
+      )}
+
+      <div className="mt">
+        <div className="wl-label">
+          误杀豁免 <span className="dim">adult_block_allow</span>
+        </div>
+        <InputTag
+          value={allow}
+          onChange={setAllow}
+          placeholder="example-health.org"
+          allowClear
+        />
+        <div className="dim small">
+          裸域名，匹配其所有子域；+.example.com / *.example.com 也可，保存后统一成裸域名。
+          排在 REJECT 之前：whitelist 模式下直连，overseas 模式下按正常路由出去。
+        </div>
+      </div>
+
+      {err && <Alert type="error" className="mt" title="操作失败" content={err} />}
+
+      <Space size={12} wrap className="mt">
+        <Button type="primary" icon={<IconSave />} loading={saving} disabled={!dirty} onClick={save}>
+          保存并重载
+        </Button>
+        <Button
+          icon={<IconUndo />}
+          disabled={!dirty || saving}
+          onClick={() => state && (setEnabled(state.enabled), setAllow(state.allow))}
+        >
+          放弃修改
+        </Button>
+        <span className="dim">{dirty ? '有未保存的修改' : '与应用配置一致'}</span>
+      </Space>
+    </Card>
+  );
+}
 
 export default function WhitelistPage() {
   const [saved, setSaved] = useState<Whitelist | null>(null);
@@ -323,6 +459,8 @@ export default function WhitelistPage() {
           </Col>
         </Row>
       </Card>
+
+      <AdultBlockCard />
 
       <Card bordered={false} className="mb">
         <Space size={12} wrap>

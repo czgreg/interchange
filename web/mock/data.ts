@@ -4,6 +4,7 @@
 // egress uses TEST-NET-3 (203.0.113.0/24).
 import type {
   Active,
+  AdultBlockState,
   Healthz,
   NodeHealth,
   NodesHealth,
@@ -402,8 +403,7 @@ export function ruleSets(selected: Whitelist): RuleSets {
   };
 }
 
-export function resolvedWhitelist(wl: Whitelist): ResolvedWhitelist {
-  const domains = [
+export function resolvedWhitelist(wl: Whitelist): ResolvedWhitelist {  const domains = [
     ...wl.domain_suffix,
     'google.com', 'gstatic.com', 'googleapis.com', 'youtube.com', 'ytimg.com',
     'openai.com', 'oaistatic.com', 'oaiusercontent.com',
@@ -424,5 +424,14 @@ export function resolvedWhitelist(wl: Whitelist): ResolvedWhitelist {
     ip_cidrs_count: 6694,
     last_built_at: iso(30 * MIN),
     source: 'https://cdn.jsdelivr.net/gh/v2fly/domain-list-community@master/data/',
+  };
+}
+
+/** GET /api/adult-block — off by default, both rule-sets present. */
+export function adultBlock(): AdultBlockState {
+  return {
+    enabled: false,
+    rule_set_installed: true,
+    allow: [],
   };
 }

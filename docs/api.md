@@ -74,6 +74,8 @@ ssh -L 18080:127.0.0.1:18080 <user>@<node>
 | PUT | `/api/whitelist` | 整体替换白名单 | ✓ |
 | GET | `/api/whitelist/resolved` | 展开为域名 + CIDR 列表 | ✓ |
 | GET | `/api/rule-sets` | 可用 geosite/geoip catalog | ✓ |
+| GET | `/api/adult-block` | 成人内容封禁状态 + 豁免列表 | ✓ |
+| PUT | `/api/adult-block` | 开关成人内容封禁 / 替换豁免列表 | ✓ |
 | GET | `/api/pool/terminal?ip=X` | 查询某 terminal IP 的出口节点 + 健康 | ✓ |
 | GET | `/api/pool/transitions?limit=N` | 池组成变更审计日志 + 当前隔离名单 | ✓ |
 | POST | `/api/pool/rollback` | 回滚最近 N 次池变更 + 隔离被回滚节点 | ✓ |
@@ -502,6 +504,52 @@ curl -s https://127.0.0.1:18080/api/whitelist \
 ```
 
 `geosite-cn` / `geoip-cn` 是路由基建，不在 catalog 中。
+
+---
+
+## GET /api/adult-block
+
+```json
+{
+  "enabled": false,
+  "rule_set_installed": true,
+  "allow": []
+}
+```
+
+- `enabled` — `data_plane.route.adult_block` 的当前值。
+- `rule_set_installed` — 两份规则集文件是否都在磁盘上。`false` 时 `missing` 列出缺失文件名，且开启会被 PUT 拒绝（409）：mihomo 对缺失的 provider 只记日志并继续服务，规则匹配空——不拦就直说，不做"以为在拦"。
+- `allow` — 误杀豁免，永远返回数组（不会是 `null`）。
+
+## PUT /api/adult-block
+
+```json
+{"enabled": true, "allow": ["example-health.org"]}
+```
+
+- `enabled` 必填。
+- `allow` 可选：**省略表示保留原列表**，显式 `[]` 才是清空。同一张卡片上改开关不能顺手清掉已配的豁免。
+- 开启时任一规则集文件缺失 → `409`，body 指明缺哪个文件。
+- 值未变化时直接返回，不触发重载；有变化则持久化后重渲染 + 热重载 mihomo（约 3–5 秒中断），不重启。
+- 写法：`example.com` / `+.example.com` / `*.example.com` 均可，统一规范化为裸域名（`DOMAIN-SUFFIX`）。
+
+渲染后的规则位置（首条匹配）：
+
+```
+DOMAIN-SUFFIX,<allow>,DIRECT|out|SUB-RULE(perterm)   # 豁免，必须在前
+RULE-SET,category-porn,REJECT
+RULE-SET,nsfw,REJECT
+RULE-SET,geosite-cn,DIRECT                            # 国内直连在 REJECT 之后
+```
+
+| 表 | 文件 | 规模 | 来源 |
+|---|---|---|---|
+| `category-porn` | `category-porn.mrs` | 6,520 条 | MetaCubeX；.mrs 里是 `+.domain`，覆盖主域及全部子域 |
+| `nsfw` | `nsfw.txt` | ~9.07 万条 | HaGeZi NSFW；stage.sh 归一化为 `+.domain` |
+
+两份文件由 `scripts/stage.sh` 无条件下发并硬门禁，`install.sh` 整目录安装。缺失时的唯一恢复方式：重新部署（`make redeploy-92` / `scripts/stage.sh`）。
+
+**边界**：这是域名名单匹配，不是内容识别。不覆盖 ECH 加密 SNI、纯 IP 无 SNI、sniffer 端口范围外的流量、平台内 / 图片搜索 / 即时通讯里的内容；命中表现为连接重置，没有提示页。健康、性教育、社区类资源常被名单误杀，`allow` 是唯一的逃生口。
 
 ---
 

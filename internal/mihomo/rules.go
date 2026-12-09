@@ -17,7 +17,29 @@ import (
 const (
 	rsGeositeCN = "geosite-cn"
 	rsGeoipCN   = "geoip-cn"
+	// Adult-content rule-sets. rsPorn ships as .mrs whose compiled entries
+	// are already `+.domain`; rsNSFW is HaGeZi's plain text list, which
+	// stage.sh rewrites to `+.domain` per line (a bare entry only matches
+	// its own host under behavior=domain).
+	rsPorn = "category-porn"
+	rsNSFW = "nsfw"
 )
+
+// RuleSetSpec describes one rule-set file the renderer references by tag.
+type RuleSetSpec struct {
+	Tag    string // provider key, also the RULE-SET argument
+	File   string // basename under RuleSetsDir
+	Format string // mihomo rule-provider format: "mrs" or "text"
+}
+
+// AdultRuleSets is the single source of truth for adult-content blocking:
+// the renderer emits one REJECT per entry, and the API refuses to enable
+// the switch unless every File is on disk. Order is fixed so rendered
+// diffs stay stable; all of them precede geosite-cn.
+var AdultRuleSets = []RuleSetSpec{
+	{Tag: rsPorn, File: rsPorn + ".mrs", Format: "mrs"},
+	{Tag: rsNSFW, File: rsNSFW + ".txt", Format: "text"},
+}
 
 // poolForRuleSet returns the name of the pool a given rule-set tag routes
 // to, or "" if the tag isn't claimed by any pool (→ routes to the default
@@ -64,16 +86,24 @@ func (r *Renderer) buildRuleProviders() map[string]any {
 	dir := r.cfg.RuleSetsDir
 
 	rp := map[string]any{
-		rsGeositeCN: ruleProvider("domain", filepath.Join(dir, rsGeositeCN+".mrs")),
-		rsGeoipCN:   ruleProvider("ipcidr", filepath.Join(dir, rsGeoipCN+".mrs")),
+		rsGeositeCN: ruleProvider("domain", "mrs", filepath.Join(dir, rsGeositeCN+".mrs")),
+		rsGeoipCN:   ruleProvider("ipcidr", "mrs", filepath.Join(dir, rsGeoipCN+".mrs")),
+	}
+
+	// Adult-content blocking — two providers, one .mrs and one text. The
+	// text list is normalized by stage.sh; see AdultRuleSets.
+	if r.cfg.Route.AdultBlock {
+		for _, rs := range AdultRuleSets {
+			rp[rs.Tag] = ruleProvider("domain", rs.Format, filepath.Join(dir, rs.File))
+		}
 	}
 
 	if r.cfg.Route.Mode == "whitelist" {
 		for _, tag := range r.cfg.Route.Whitelist.Geosites {
-			rp[tag] = ruleProvider("domain", filepath.Join(dir, tag+".mrs"))
+			rp[tag] = ruleProvider("domain", "mrs", filepath.Join(dir, tag+".mrs"))
 		}
 		for _, tag := range r.cfg.Route.Whitelist.Geoips {
-			rp[tag] = ruleProvider("ipcidr", filepath.Join(dir, tag+".mrs"))
+			rp[tag] = ruleProvider("ipcidr", "mrs", filepath.Join(dir, tag+".mrs"))
 		}
 	}
 	// Pool rule_sets — always present. behavior inferred from tag prefix
@@ -86,18 +116,32 @@ func (r *Renderer) buildRuleProviders() map[string]any {
 		if strings.HasPrefix(tag, "geoip-") {
 			behavior = "ipcidr"
 		}
-		rp[tag] = ruleProvider(behavior, filepath.Join(dir, tag+".mrs"))
+		rp[tag] = ruleProvider(behavior, "mrs", filepath.Join(dir, tag+".mrs"))
 	}
 	return rp
 }
 
-func ruleProvider(behavior, path string) map[string]any {
+func ruleProvider(behavior, format, path string) map[string]any {
 	return map[string]any{
 		"type":     "file",
-		"format":   "mrs",
+		"format":   format,
 		"behavior": behavior,
 		"path":     path,
 	}
+}
+
+// normalizeAllowDomain lowercases one adult_block_allow entry and strips the
+// `+.` / `*.` / `.` spellings operators copy from rule lists. Returns "" for
+// entries that cannot be a domain suffix (empty, whitespace, URL-ish).
+func normalizeAllowDomain(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	s = strings.TrimPrefix(s, "+.")
+	s = strings.TrimPrefix(s, "*.")
+	s = strings.TrimPrefix(s, ".")
+	if s == "" || strings.ContainsAny(s, " \t/:#") {
+		return ""
+	}
+	return s
 }
 
 // buildRules emits the `rules:` array. Order matters — first match wins.
@@ -144,19 +188,15 @@ func (r *Renderer) buildRules(outbounds []subscribe.Outbound) ([]string, map[str
 		"IP-CIDR,224.0.0.0/4,DIRECT,no-resolve",
 	)
 
-	// CN direct — must come before whitelist hits so CN endpoints of
-	// global services (e.g. apple.com.cn) don't get routed via airport.
-	rules = append(rules,
-		"RULE-SET,"+rsGeositeCN+",DIRECT",
-		"RULE-SET,"+rsGeoipCN+",DIRECT,no-resolve",
-	)
-
-	// Per-terminal: build the perterm sub-rule once. domainTarget below
-	// dispatches domain whitelist hits into it. Each rule routes the
-	// terminal to its dedicated fb-<ip> fallback group, which mihomo's
-	// fallback type backs with [primary, secondary] from the routing pool.
-	// One terminal → one egress at any given time, with automatic primary
-	// → secondary failover when the primary fails mihomo's url-test.
+	// Per-terminal: build the perterm sub-rule once. domainRule below
+	// dispatches domain rule hits into it. Each rule routes the terminal to
+	// its dedicated fb-<ip> fallback group, which mihomo's fallback type
+	// backs with [primary, secondary] from the routing pool. One terminal →
+	// one egress at any given time, with automatic primary → secondary
+	// failover when the primary fails mihomo's url-test.
+	//
+	// Computed before the route table proper because the adult-block
+	// exemption rules below also dispatch through it.
 	perterm := r.perTerminal && r.node.ClientSubnet != ""
 	if perterm {
 		slices := r.perTerminalSlices(outbounds)
@@ -177,6 +217,42 @@ func (r *Renderer) buildRules(outbounds []subscribe.Outbound) ([]string, map[str
 		}
 		return cond + "," + outSelector
 	}
+
+	// Adult-content blocking. Exemptions come first: they are the
+	// false-positive escape hatch and must win over the REJECT lines.
+	// The target mirrors what would happen without the block — DIRECT in
+	// whitelist mode (where MATCH is DIRECT), normal routing otherwise
+	// (perterm dispatching included, so an exempt terminal keeps its
+	// one-egress pin). Entries are normalized here because gateway.yaml is
+	// hand-editable: accept "example.com", "+.example.com", "*.example.com".
+	//
+	// The REJECTs must precede geosite-cn DIRECT: a CN-hosted adult domain
+	// would otherwise match the CN-direct rule first and be forwarded.
+	if r.cfg.Route.AdultBlock {
+		exemptDirect := r.cfg.Route.Mode == "whitelist"
+		for _, d := range r.cfg.Route.AdultBlockAllow {
+			d = normalizeAllowDomain(d)
+			if d == "" {
+				continue
+			}
+			cond := "DOMAIN-SUFFIX," + d
+			if exemptDirect {
+				rules = append(rules, cond+",DIRECT")
+			} else {
+				rules = append(rules, domainRule(cond))
+			}
+		}
+		for _, rs := range AdultRuleSets {
+			rules = append(rules, "RULE-SET,"+rs.Tag+",REJECT")
+		}
+	}
+
+	// CN direct — must come before whitelist hits so CN endpoints of
+	// global services (e.g. apple.com.cn) don't get routed via airport.
+	rules = append(rules,
+		"RULE-SET,"+rsGeositeCN+",DIRECT",
+		"RULE-SET,"+rsGeoipCN+",DIRECT,no-resolve",
+	)
 
 	// Pool rule_sets (openai-pool etc.). When per-terminal is ON, ALL
 	// rule-set domain hits — including pool-claimed tags — go through the

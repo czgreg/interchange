@@ -195,6 +195,17 @@ func (r *Renderer) SetFakeIPSkip(suffixes []string) {
 	r.cfg.DNS.FakeIPSkipSuffixes = append([]string(nil), suffixes...)
 }
 
+// SetAdultBlock re-seats the adult-content switch and its exemption list.
+// Called by PUT /api/adult-block after the config is persisted; without it
+// the renderer keeps the value it captured at construction and the toggle
+// would need a process restart.
+func (r *Renderer) SetAdultBlock(enabled bool, allow []string) {
+	r.stateMu.Lock()
+	defer r.stateMu.Unlock()
+	r.cfg.Route.AdultBlock = enabled
+	r.cfg.Route.AdultBlockAllow = append(config.StringList(nil), allow...)
+}
+
 // RenderWithPools is the nodescorer hot-reload entry that also assigns
 // named-pool memberships. usPool is the full us-pool member set (probed
 // by mihomo's url-test for ranking); routingMembers ⊆ usPool is the

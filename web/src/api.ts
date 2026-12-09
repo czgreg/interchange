@@ -18,6 +18,7 @@
  */
 import type {
   Active,
+  AdultBlockState,
   Healthz,
   NodesHealth,
   RefreshInterval,
@@ -127,6 +128,19 @@ export const putWhitelist = (wl: Whitelist) =>
   request<Whitelist>('/api/whitelist', { method: 'PUT', ...json(wl) });
 
 export const getRuleSets = () => request<RuleSets>('/api/rule-sets');
+
+/** Adult-content blocking — two REJECT rules ahead of the CN-direct line,
+ *  with a domain exemption list. PUT re-renders and hot-reloads mihomo
+ *  (3–5s), no restart. It answers 409 when a rule-set file is missing, so
+ *  the caller must surface that instead of pretending the block is on.
+ *  Omitting `allow` keeps the stored list; [] clears it. */
+export const getAdultBlock = () => request<AdultBlockState>('/api/adult-block');
+
+export const putAdultBlock = (enabled: boolean, allow?: string[]) =>
+  request<AdultBlockState>('/api/adult-block', {
+    method: 'PUT',
+    ...json(allow === undefined ? { enabled } : { enabled, allow }),
+  });
 
 export const getWhitelistResolved = () => request<ResolvedWhitelist>('/api/whitelist/resolved');
 

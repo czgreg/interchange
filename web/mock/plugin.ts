@@ -39,6 +39,7 @@ function handler(): Connect.NextHandleFunction {
   let interval = 0;
   let refreshing = false;
   let wl = data.whitelist();
+  let adultBlock = data.adultBlock();
   // Mirrors internal/api/auth.go closely enough to exercise the UI: once a
   // token is set every /api route needs it, rotation needs the current one,
   // and the old one dies immediately. Starts unset (login with an empty
@@ -103,6 +104,24 @@ function handler(): Connect.NextHandleFunction {
       return send(res, 200, wl);
     }
     if (path === '/api/whitelist/resolved') return send(res, 200, data.resolvedWhitelist(wl));
+
+    if (path === '/api/adult-block') {
+      if (method === 'PUT') {
+        const b = await readBody(req);
+        if (typeof b.enabled !== 'boolean') return send(res, 400, { error: 'enabled field is required' });
+        if (b.enabled && !adultBlock.rule_set_installed) {
+          return send(res, 409, {
+            error: 'cannot enable adult-content blocking: missing category-porn.mrs — redeploy (scripts/stage.sh ships them) and retry',
+          });
+        }
+        adultBlock = {
+          ...adultBlock,
+          enabled: b.enabled,
+          allow: Array.isArray(b.allow) ? b.allow.map((s: string) => String(s).trim()).filter(Boolean) : adultBlock.allow,
+        };
+      }
+      return send(res, 200, adultBlock);
+    }
 
     if (path === '/api/subscribe/refresh-interval') {
       if (method === 'PUT') interval = Number((await readBody(req)).seconds) || 0;

@@ -46,6 +46,7 @@ func (b *blockingRenderer) RenderOnly(_ []subscribe.Outbound) ([]byte, error) {
 func (b *blockingRenderer) SetSubscriptions(_ []config.SubscriptionEntry)   {}
 func (b *blockingRenderer) SetWhitelist(_ string, _ config.WhitelistConfig) {}
 func (b *blockingRenderer) SetFakeIPSkip(_ []string)                        {}
+func (b *blockingRenderer) SetAdultBlock(_ bool, _ []string)                {}
 func (b *blockingRenderer) AssignmentForIP(_ string, _ []subscribe.Outbound) ([]string, bool) {
 	return nil, false
 }
